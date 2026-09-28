@@ -30,9 +30,9 @@ run-python:
 list-apps: $(TARGET)
 	./$(TARGET) --list-apps
 
-RING_SOURCES = touchpad_ring_test.m ring_media.m
+RING_SOURCES = touchpad_ring_test.m ring_media.m ring_favicons.m
 
-touchpad_ring_test: $(RING_SOURCES) ring_media.h
+touchpad_ring_test: $(RING_SOURCES) ring_media.h ring_favicons.h
 	$(CC) $(CFLAGS) $(FRAMEWORKS) $(RING_SOURCES) -o $@
 	@if [ -d "$(RING_APP)/Contents/MacOS" ]; then \
 		cp "$@" "$(RING_APP_EXECUTABLE)" && \
@@ -62,7 +62,7 @@ update:
 	open -n "/Applications/$(RING_APP)"
 
 # Zip for someone else's Mac: one binary for Apple Silicon and Intel.
-dist: $(RING_SOURCES) ring_media.h
+dist: $(RING_SOURCES) ring_media.h ring_favicons.h
 	@mkdir -p "$(RING_APP)/Contents/MacOS" dist
 	$(CC) $(CFLAGS) -arch arm64 -arch x86_64 $(FRAMEWORKS) $(RING_SOURCES) -o "$(RING_APP_EXECUTABLE)"
 	codesign --force --deep --sign - --identifier "$(RING_APP_IDENTIFIER)" \
