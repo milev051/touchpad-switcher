@@ -800,6 +800,16 @@ int main(int argc,const char *argv[]) {
             NSUInteger i=[args indexOfObject:flag];
             return i!=NSNotFound && i+1<args.count ? args[i+1] : nil;
         };
+        if ([args containsObject:@"--dump-windows"]) {
+            // Live card list as the switcher would build it (needs Accessibility).
+            printf("AX trusted: %d\n", AXIsProcessTrusted());
+            g_assumeWindowTitlesForDiagnostics = [args containsObject:@"--assume-titles"];
+            for (RingEntry *entry in collectOpenWindows()) {
+                printf("%s\t%u\t%s\t%s\n", entry.application.localizedName.UTF8String ?: "",
+                       entry.windowID, entry.windowTitle.UTF8String ?: "", entry.tabTitle.UTF8String ?: "");
+            }
+            return 0;
+        }
         if ([args containsObject:@"--verify-system-gestures"] || [args containsObject:@"--preview-system-gestures"]) {
             verifySystemGestureGate(argument(@"--render-gesture-warning"));
             if ([args containsObject:@"--preview-system-gestures"]) [NSApp run];

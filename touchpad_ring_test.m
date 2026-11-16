@@ -3428,6 +3428,10 @@ static void collectTabButtons(AXUIElementRef parent, NSMutableArray<NSDictionary
         return;
     }
     CFArrayRef children = (CFArrayRef)childrenValue;
+    // Finder, Terminal and Safari tabs are radio buttons inside a tab group.
+    // Radio buttons elsewhere are settings (Zoom's audio modes), and picking
+    // one as a "tab" would press it.
+    BOOL parentIsTabGroup = [axStringAttribute(parent, kAXRoleAttribute) isEqualToString:@"AXTabGroup"];
     for (CFIndex i = 0; i < CFArrayGetCount(children); i++) {
         AXUIElementRef child = (AXUIElementRef)CFArrayGetValueAtIndex(children, i);
         AXUIElementSetMessagingTimeout(child, 0.2f);
@@ -3435,7 +3439,7 @@ static void collectTabButtons(AXUIElementRef parent, NSMutableArray<NSDictionary
         NSString *role = axStringAttribute(child, kAXRoleAttribute);
         BOOL isTabControl = [subrole isEqualToString:@"AXTabButton"] ||
             [role isEqualToString:@"AXTabButton"] ||
-            [role isEqualToString:@"AXRadioButton"];
+            ([role isEqualToString:@"AXRadioButton"] && parentIsTabGroup);
         if (isTabControl) {
             NSString *title = axStringAttribute(child, kAXTitleAttribute);
             if (!title.length) title = axStringAttribute(child, kAXDescriptionAttribute);
@@ -4226,6 +4230,11 @@ static BOOL isTwinSurface(CGRect bounds, NSString *title, RingEntry *listed, uin
     return sameFrame && [listed.windowTitle isEqualToString:title];
 }
 
+// Diagnostics only: without Screen Recording CG hides window titles, which
+// changes which untitled-surface rules apply. The dump tool sets this to see
+// the list the installed app (which has titles) would build.
+static BOOL g_assumeWindowTitlesForDiagnostics = NO;
+
 static NSArray<RingEntry *> *collectOpenWindows(void) {
     NSMutableDictionary<NSNumber *, NSRunningApplication *> *appsByPID = [NSMutableDictionary dictionary];
     for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
@@ -4251,6 +4260,17 @@ static NSArray<RingEntry *> *collectOpenWindows(void) {
     CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
                                                      kCGNullWindowID);
     NSArray<NSDictionary *> *windowInfos = windows ? CFBridgingRelease(windows) : @[];
+    if (g_assumeWindowTitlesForDiagnostics) {
+        NSMutableArray<NSDictionary *> *titled = [NSMutableArray arrayWithCapacity:windowInfos.count];
+        for (NSDictionary *info in windowInfos) {
+            NSString *name = info[(id)kCGWindowName];
+            if ([name isKindOfClass:[NSString class]] && name.length) { [titled addObject:info]; continue; }
+            NSMutableDictionary *copy = [info mutableCopy];
+            copy[(id)kCGWindowName] = [NSString stringWithFormat:@"window %@", info[(id)kCGWindowNumber]];
+            [titled addObject:copy];
+        }
+        windowInfos = titled;
+    }
     NSMutableDictionary<NSNumber *, NSString *> *cgTitlesByWindowID = [NSMutableDictionary dictionary];
     for (NSDictionary *windowInfo in windowInfos) {
         NSNumber *windowID = windowInfo[(id)kCGWindowNumber];
@@ -4281,6 +4301,12 @@ static NSArray<RingEntry *> *collectOpenWindows(void) {
     // A running process can retain CG helper surfaces after its last window
     // closes. A successful empty inventory must suppress those fallback cards.
     NSMutableSet<NSNumber *> *pidsWithoutOpenWindows = [NSMutableSet set];
+    // Every window id AX reported, and the apps whose AX list covered all of
+    // their windows (each one had an id). For those apps an off-screen CG
+    // window on the visible desktop that AX does not know is ordered out
+    // (Zoom keeps several) and cannot be raised, so it is not a card.
+    NSMutableSet<NSNumber *> *axListedWindowIDs = [NSMutableSet set];
+    NSMutableSet<NSNumber *> *pidsWithCompleteAXList = [NSMutableSet set];
     for (NSRunningApplication *app in appsByPID.allValues) {
         BOOL isFinder = [app.bundleIdentifier isEqualToString:@"com.apple.finder"];
         NSMutableSet<NSNumber *> *matchedWindowIDs = [NSMutableSet set];
@@ -4382,10 +4408,17 @@ static NSArray<RingEntry *> *collectOpenWindows(void) {
             windowsValue && CFGetTypeID(windowsValue) == CFArrayGetTypeID()) {
             CFArrayRef axWindows = (CFArrayRef)windowsValue;
             BOOL hasUserWindow = NO;
+            BOOL everyAXWindowHasID = YES;
             for (CFIndex wi = 0; wi < CFArrayGetCount(axWindows); wi++) {
                 AXUIElementRef axWindow = (AXUIElementRef)CFArrayGetValueAtIndex(axWindows, wi);
+                CGWindowID listedID = axWindowID(axWindow);
+                if (listedID != kCGNullWindowID) [axListedWindowIDs addObject:@(listedID)];
+                else everyAXWindowHasID = NO;
                 NSString *subrole = axStringAttribute(axWindow, kAXSubroleAttribute);
                 if (subrole && ![subrole isEqualToString:@"AXStandardWindow"] && ![subrole isEqualToString:@"AXDialog"]) {
+                    // Toolbars and panels (Zoom's interpreter bar) are not
+                    // cards; keep the CG fallback from adding them back.
+                    if (listedID != kCGNullWindowID) [handledTabWindowIDs addObject:@(listedID)];
                     continue;
                 }
                 hasUserWindow = YES;
@@ -4478,6 +4511,7 @@ static NSArray<RingEntry *> *collectOpenWindows(void) {
                 }
             }
             if (!hasUserWindow) [pidsWithoutOpenWindows addObject:@(app.processIdentifier)];
+            if (everyAXWindowHasID) [pidsWithCompleteAXList addObject:@(app.processIdentifier)];
         }
         if (windowsValue) CFRelease(windowsValue);
         CFRelease(appElement);
@@ -4487,6 +4521,7 @@ static NSArray<RingEntry *> *collectOpenWindows(void) {
             entry.spaceID = spaceIDForWindow(entry.windowID);
         }
     }
+    NSSet<NSNumber *> *activeSpaces = nil;
     for (NSDictionary *info in windowInfos) {
         NSNumber *layer = info[(id)kCGWindowLayer];
         NSNumber *pid = info[(id)kCGWindowOwnerPID];
@@ -4546,6 +4581,12 @@ static NSArray<RingEntry *> *collectOpenWindows(void) {
         BOOL twin = NO;
         BOOL onScreen = [info[(id)kCGWindowIsOnscreen] boolValue];
         uint64_t candidateSpaceID = spaceIDForWindow([info[(id)kCGWindowNumber] unsignedIntValue]);
+        if (!onScreen && !app.hidden && copySpacesForWindows() && [pidsWithCompleteAXList containsObject:pid] &&
+            ![axListedWindowIDs containsObject:winNum]) {
+            // Windows on another desktop stay: AX does not list them.
+            if (!activeSpaces) activeSpaces = activeSpaceIDs();
+            if (candidateSpaceID == 0 || [activeSpaces containsObject:@(candidateSpaceID)]) continue;
+        }
         for (RingEntry *listed in entries) {
             if (listed.application.processIdentifier != pid.intValue || listed.isTab) continue;
             if ([onScreenWindowIDs containsObject:@(listed.windowID)] != onScreen) continue;
