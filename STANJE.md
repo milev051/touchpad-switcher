@@ -1,4 +1,8 @@
 # Stanje
+_2026-11-16, podčet 0465f951 (WhatsApp poziv, dupli Chrome tab)_
+- Bez Accessibility aplikacija ne može da podigne određeni prozor iste aplikacije: SkyLight (`sls_front_window`) dovodi samo aplikaciju (izmereno 3/13 na Chrome-u). WhatsApp poziv zato traži dozvolu Accessibility (Device Control and Data Access) i restart aplikacije. Dnevnik: `ax_unavailable`, razlog `other_window_front_needs_accessibility`.
+- Chrome tabovi imaju prave naslove (ključ `name` iz AppleScript-a); „duplikat“ su bila dva taba sa naslovom prozora. Test chrome-two-tabs.json, `make test` 10+13.
+- Otvoreno: uživo proveriti WhatsApp poziv kad postoji (i posle uključivanja Accessibility).
 _2026-11-16, podčet 28152691 (lažni activation_failed)_
 - Provera aktivacije: `activation_failed` samo kad je zaista drugi prozor/aplikacija ispred; zatvoren prozor ili nečitljiv prednji prozor daje `activation_unverified` sa razlogom. Chrome tab proveren AppleScript-om. Test u `make test` (13 slučajeva). Instalirano.
 - Uspeh aktivacije uživo nije proveren (ekran zaključan); proveriti `--activate-card` i `--verify-settings` kad je ekran otključan i Chrome ima prozor.
@@ -14,12 +18,3 @@ _2026-11-16, čet 5c1f8a8d (podčet od 8502528e)_
 - 2026-11-16 (podčet 015232cf): trake „zoom audio interpreter toolbar window“ više nisu kartice ni bez Accessibility. Aplikacija nema dozvolu Accessibility (events.jsonl, permissions); radi preko CG liste. Spisak kartica je u events.jsonl (menu_open.cards, cards_changed).
 - Dijagnostika (dodaj --no-ax za uslove prave aplikacije): `/tmp/touchpad-layout-preview --dump-windows [--assume-titles]` (make /tmp/touchpad-layout-preview) ispisuje kartice kako ih pravi aplikacija.
 _2026-11-04, čet ec7b2afc-6462-422d-ac9e-e37739084f86_
-- Pri otvaranju podešavanja „Titles” više nema plavi prsten fokusa. Checkbox ostaje isključen dok ga korisnik ne uključi. Kontrole u prozoru ne primaju tastaturni fokus.
-- Provere --verify i --verify-settings prošle. Instalirano i pokrenuto iz /Applications/Touchpad Switcher.app. Snimak prozora nije uspeo. Nije commitovano ni objavljeno.
-- Updater: provera oko 5 s posle starta i na 15 min, instalacija čim nađe noviju verziju, restart posle gesta ili snimanja miša. Greške idu u sistemski log.
-- Podešavanja: Titles, Tabs as one app, Ring, Window previews, Shortcuts with 4 fingers, Start at login, pa Record mouse button i Quit.
-- Grid: slobodno svetlo, korak 3,5% širine trackpada, do 60 kartica, po nazivima. Prsten važi dok je Ring uključen.
-- Filter posle geste blokira samo zaostali skrol. Dva uzastopna izbora u prstenu sa otvorenim podešavanjima još čekaju potvrdu.
-- Prečice samo sa 4 prsta (Apps i Settings). Nema ikonice u traci. Dnevnik ostaje u ~/Library/Logs/TouchpadSwitcher/, bez dugmeta.
-- GitHub main i izgled-menija su 90b479b, isto kao lokalni HEAD. Novije izmene su samo lokalne.
-- Otvoreno: osetljivost grida, drugi izbor u prstenu, i šta znači otvoreni meni.

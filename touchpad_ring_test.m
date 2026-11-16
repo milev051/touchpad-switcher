@@ -2533,7 +2533,7 @@ static BOOL tryRaisingWindowForEntry(RingEntry *entry, uint64_t generation, NSMu
         [attempts addObject:switched ? @"chrome_tab" : @"chrome_tab_failed"];
         diagnosticEvent(@"chrome_activation",@{@"success":@(switched),@"entry":diagnosticEntry(entry)});
         if (switched) {
-            [attempts addObject:focusWindowExactly(pid, entry.windowID) ? @"focus_exact" : @"focus_exact_failed"];
+            [attempts addObject:focusWindowExactly(pid, entry.windowID) ? @"sls_front_window" : @"sls_front_window_failed"];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),g_windowActivationQueue, ^{
                 if (generation!=atomic_load(&g_gestureGeneration) || atomic_load(&g_gestureActive)) {
                     diagnosticEvent(@"chrome_verify_skipped",@{@"reason":@"new_gesture",@"requestedGeneration":@(generation)});
@@ -2550,9 +2550,21 @@ static BOOL tryRaisingWindowForEntry(RingEntry *entry, uint64_t generation, NSMu
               entry.chromeWindowID, entry.chromeTabID, (unsigned long)(entry.tabIndex + 1));
     }
 
-    // The exact window, even in another Space or full screen. The AX raise
-    // below still runs when Accessibility is allowed, for apps that need it.
-    [attempts addObject:focusWindowExactly(pid, entry.windowID) ? @"focus_exact" : @"focus_exact_failed"];
+    // The exact window, even in another Space or full screen (SkyLight, as
+    // AltTab does). Measured 2026-11-16 without Accessibility: it reliably
+    // brings the app forward, but among the app's own windows the one in
+    // front stays in front (WhatsApp call window under the main one, a second
+    // Chrome window: 3 of 13 tries). Only the AX raise below orders the exact
+    // window, so it runs whenever Accessibility is allowed.
+    [attempts addObject:focusWindowExactly(pid, entry.windowID) ? @"sls_front_window" : @"sls_front_window_failed"];
+
+    // Without the permission every AX call fails with -25211 (API disabled)
+    // and only adds delay, so it is not attempted.
+    BOOL accessibilityAllowed = AXIsProcessTrusted() && !g_ignoreAccessibilityForDiagnostics;
+    if (!accessibilityAllowed) {
+        [attempts addObject:@"ax_unavailable"];
+        return YES;
+    }
 
     AXUIElementRef bestWindow = NULL;
     if (entry.accessibilityWindowObject) {
@@ -2692,6 +2704,11 @@ static NSDictionary *activationReport(RingEntry *entry, NSArray<NSString *> *att
     }
     NSString *reason = nil;
     *outcome = ringActivationOutcome(state, &reason);
+    // The app came forward but another of its windows stayed on top: without
+    // Accessibility that is expected, not a bug in the pick.
+    BOOL accessibilityAllowed = AXIsProcessTrusted() && !g_ignoreAccessibilityForDiagnostics;
+    if ([reason isEqualToString:@"other_window_front"] && !accessibilityAllowed)
+        reason = @"other_window_front_needs_accessibility";
     CGRect b = entry.windowBounds;
     NSMutableDictionary *details = [@{
         @"app": entry.application.localizedName ?: @"", @"bundleID": entry.application.bundleIdentifier ?: @"",
@@ -3661,6 +3678,17 @@ static void refreshChromeMembershipForRing(uint64_t generation) {
     });
 }
 
+// Chrome's AppleScript tab record names the title "name" (older
+// dictionaries said "title"). Missing both used to label every tab "Tab"
+// with the window title, so two tabs looked like one card twice.
+NSString *chromeTabRecordTitle(NSDictionary *record) {
+    for (NSString *key in @[@"title", @"name"]) {
+        id value = record[key];
+        if ([value isKindOfClass:NSString.class] && [value length]) return value;
+    }
+    return @"Tab";
+}
+
 // Upit je vezan za PID, jer Chrome za snimanje može imati isti bundle ID.
 NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid) {
     @synchronized ([SBApplication class]) {
@@ -3690,7 +3718,7 @@ NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid) {
                 [rows addObject:@{@"windowIndex":@(windowIndex),@"windowID":windowID,
                     @"tabIndex":@(index),@"tabID":tabID,@"activeIndex":@(activeIndex),
                     @"bounds":[NSValue valueWithRect:bounds],@"windowTitle":windowTitle,
-                    @"title":record[@"title"] ?: @"Tab",@"URL":record[@"URL"] ?: @""}];
+                    @"title":chromeTabRecordTitle(record),@"URL":record[@"URL"] ?: @""}];
             }
         }
         if (chrome.lastError) return nil;

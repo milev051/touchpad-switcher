@@ -213,7 +213,10 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
   može utvrditi (prozor zatvoren, prednji prozor nečitljiv), upisuje
   `activation_unverified`. Provera radi bez Accessibility: CG lista prozora,
   a za Chrome tab AppleScript (prozor 1 i aktivni tab). Odluka je u
-  `ring_activation_check.m`; uživo: `/tmp/touchpad-layout-preview --activate-card "deo naslova"`.
+  `ring_activation_check.m`; uživo: `/tmp/touchpad-layout-preview --activate-card "deo naslova" [--no-ax]`
+  (`--no-ax`: put bez Accessibility kao u aplikaciji bez te dozvole). Bez
+  Accessibility aplikacija dovodi napred samo aplikaciju; prozor iste aplikacije
+  koji je bio ispred ostaje ispred (`other_window_front_needs_accessibility`).
 - Bez Accessibility dozvole aplikacija pri startu, najviše jednom dnevno,
   nudi otvaranje System Settings (`ring_accessibility_notice.m`).
 - Test animacija bez trackpada: `defaults write com.milev.touchpad-switcher

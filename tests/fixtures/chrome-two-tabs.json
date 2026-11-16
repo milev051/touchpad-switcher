@@ -1,0 +1,260 @@
+{
+  "expected": [
+    "Google Chrome\t18263\tCreate | Suno\tCreate | Suno",
+    "Google Chrome\t18263\tCreate | Suno\tReči | Two Ingredients"
+  ],
+  "expectedWithoutAccessibility": [
+    "Google Chrome\t18263\tCreate | Suno\tCreate | Suno",
+    "Google Chrome\t18263\tCreate | Suno\tReči | Two Ingredients"
+  ],
+  "settings": {
+    "finderTabsOneCard": false,
+    "oneCardPerApp": 0
+  },
+  "snapshot": {
+    "accessibility": 1,
+    "activeSpaces": [
+      3
+    ],
+    "apps": [
+      {
+        "bundleID": "com.google.Chrome",
+        "hidden": false,
+        "name": "Google Chrome",
+        "pid": 77574
+      }
+    ],
+    "ax": {
+      "77574": [
+        {
+          "bounds": [
+            0,
+            31,
+            1440,
+            869
+          ],
+          "id": 18263,
+          "minimized": false,
+          "subrole": "AXStandardWindow",
+          "tabControls": [],
+          "title": "Create | Suno - Google Chrome - Marko"
+        }
+      ]
+    },
+    "canReadSpaces": true,
+    "chromeAXWindows": {
+      "77574": [
+        {
+          "id": 18263,
+          "title": "Create | Suno - Google Chrome - Marko"
+        }
+      ]
+    },
+    "chromeTabs": {
+      "77574": [
+        {
+          "activeIndex": 1,
+          "bounds": [
+            0,
+            31,
+            1440,
+            869
+          ],
+          "tabID": "1952455903",
+          "tabIndex": 1,
+          "URL": "https://suno.com/create",
+          "windowID": "1952455902",
+          "windowIndex": 1,
+          "windowTitle": "Create | Suno",
+          "name": "Create | Suno"
+        },
+        {
+          "activeIndex": 1,
+          "bounds": [
+            0,
+            31,
+            1440,
+            869
+          ],
+          "tabID": "1952455973",
+          "tabIndex": 2,
+          "URL": "http://127.0.0.1:4390/_pregled/reci.html",
+          "windowID": "1952455902",
+          "windowIndex": 1,
+          "windowTitle": "Create | Suno",
+          "name": "Reči | Two Ingredients"
+        }
+      ]
+    },
+    "finderPaths": {},
+    "spaces": {
+      "6991": 3,
+      "18263": 3,
+      "18271": 3
+    },
+    "windowInfos": [
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 89,
+          "Width": 887,
+          "X": 207,
+          "Y": 16
+        },
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 18271,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 1,
+          "Width": 1,
+          "X": 0,
+          "Y": 0
+        },
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 18264,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 869,
+          "Width": 1440,
+          "X": 0,
+          "Y": 31
+        },
+        "kCGWindowIsOnscreen": true,
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 18263,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 1,
+          "Width": 1,
+          "X": 0,
+          "Y": 0
+        },
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 18265,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 90,
+          "Width": 263,
+          "X": 184,
+          "Y": 542
+        },
+        "kCGWindowLayer": 103,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 6991,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 30,
+          "Width": 1440,
+          "X": 0,
+          "Y": 0
+        },
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 6982,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 30,
+          "Width": 1440,
+          "X": 0,
+          "Y": 0
+        },
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 6981,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 30,
+          "Width": 1440,
+          "X": 0,
+          "Y": 0
+        },
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 6980,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 30,
+          "Width": 1440,
+          "X": 0,
+          "Y": 0
+        },
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 6979,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {
+          "Height": 64,
+          "Width": 64,
+          "X": 0,
+          "Y": 400
+        },
+        "kCGWindowLayer": 0,
+        "kCGWindowMemoryUsage": 2432,
+        "kCGWindowNumber": 7192,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 77574,
+        "kCGWindowSharingState": 0,
+        "kCGWindowStoreType": 1
+      }
+    ]
+  },
+  "note": "Two tabs of one Chrome window; rows keep Chrome's AppleScript key \"name\". Before 2026-11-16 the title was read from \"title\" only, so both cards showed the window title with tab \"Tab\" and looked like one card twice."
+}

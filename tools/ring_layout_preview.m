@@ -982,7 +982,11 @@ int main(int argc,const char *argv[]) {
             g_assumeWindowTitlesForDiagnostics = [args containsObject:@"--assume-titles"];
             return recordWindowSnapshot(argument(@"--record-windows"),argument(@"--apps"),[args containsObject:@"--titles-from-ax"]);
         }
-        if (argument(@"--activate-card")) return activateCardForCheck(argument(@"--activate-card"));
+        if (argument(@"--activate-card")) {
+            // --no-ax: activate the way the app does without Accessibility.
+            g_ignoreAccessibilityForDiagnostics = [args containsObject:@"--no-ax"];
+            return activateCardForCheck(argument(@"--activate-card"));
+        }
         if ([args containsObject:@"--dump-windows"]) {
             // Live card list as the switcher would build it (needs Accessibility).
             printf("AX trusted: %d\n", AXIsProcessTrusted());

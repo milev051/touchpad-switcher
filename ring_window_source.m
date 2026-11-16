@@ -448,6 +448,8 @@ NSDictionary *RingRecordWindowSnapshot(id<RingWindowSource> source, NSSet<NSStri
     for (NSDictionary *row in rows) {
         NSMutableDictionary *copy = [row mutableCopy];
         copy[@"bounds"] = [NSValue valueWithRect:NSRectFromCGRect(rectFromArray(row[@"bounds"]))];
+        // A snapshot may keep Chrome's raw record keys ("name").
+        copy[@"title"] = chromeTabRecordTitle(row);
         [converted addObject:copy];
     }
     return converted;

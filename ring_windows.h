@@ -25,4 +25,6 @@ NSString *visibleTabTitle(NSString *title);
 // Chrome tab rows of one process from AppleScript. nil: Chrome did not answer;
 // empty: Chrome has no open windows.
 NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid);
+// Title of one Chrome AppleScript tab record ("name", older Chrome "title").
+NSString *chromeTabRecordTitle(NSDictionary *record);
 NSArray<RingEntry *> *reconcileChromeEntries(NSArray<RingEntry *> *entries, NSSet<NSString *> *openTabs);
