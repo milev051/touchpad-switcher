@@ -15,6 +15,8 @@
 #import "ring_shared.h"
 #import "ring_settings.h"
 #import "ring_test_recording.h"
+#import "ring_spaces.h"
+#import "ring_windows.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <math.h>
 #include <float.h>
@@ -71,9 +73,6 @@ extern void MTDeviceStart(MTDeviceRef, int);
 extern void MTDeviceStop(MTDeviceRef);
 extern void MTUnregisterContactFrameCallback(MTDeviceRef, MTContactCallbackFunction);
 extern int MTDeviceGetSensorSurfaceDimensions(MTDeviceRef, int *width, int *height);
-// Exact window-server ID of an AX window (used by AltTab and yabai). Bounds
-// cannot identify windows when Stage Manager shrinks them into its strip.
-extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identifier);
 // Blur behind a window with an exact radius (used by iTerm2). The public
 // NSVisualEffectView blur has a fixed strength.
 typedef int CGSConnectionID;
@@ -86,12 +85,10 @@ extern CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection, NSIn
 @end
 
 static NSString *chromeDisplayTitle(RingEntry *entry);
-static NSString *chromeHostFromEntry(RingEntry *entry);
 static NSString *youtubeVideoIDFromURL(NSString *urlString);
 static NSString *cardLabelText(RingEntry *entry);
 static void drawCardLabel(NSString *text, NSRect cardRect, BOOL truncateMiddle, CGFloat leading);
 static CGFloat drawCardBadgeIcon(RingEntry *entry, NSRect cardRect);
-static const CGFloat kCardBadgeIconSize = 40.0;
 static NSImage *resolvedThumbnail(RingEntry *entry);
 static void applyThumbnailDataToEntry(RingEntry *entry, NSData *data);
 static void releaseDecodedThumbnails(void);
@@ -101,7 +98,6 @@ static void schedulePendingThumbnailCapture(NSArray<RingEntry *> *entries);
 static void scheduleChromeBackgroundPrefetch(NSArray<RingEntry *> *entries);
 static void refreshThumbnailsNow(pid_t onlyPID, NSTimeInterval minAge);
 static void loadHiddenChromeTabs(uint64_t generation);
-static void setRingPick(BOOL made, NSString *chromeWindowID);
 void scanWindowsNow(void);
 static void noteChromeSelectionChanges(NSArray<RingEntry *> *entries);
 static void prepareZoomPicture(RingEntry *entry);
@@ -1389,7 +1385,6 @@ static dispatch_source_t g_scanTimer;
 static _Atomic(bool) g_isScanning = false;
 static _Atomic(bool) g_chromePrefetchActive = false;
 static _Atomic(int) g_activeTouchCount = 0;
-static NSTimeInterval g_chromePrefetchRetryAfter = 0;
 static NSTimeInterval g_chromePrefetchHoldUntil = 0;
 static os_unfair_lock g_selectionLock = OS_UNFAIR_LOCK_INIT;
 static NSInteger g_pendingSelection = -1;
@@ -2193,8 +2188,6 @@ static void captureMagnifiedBackdrop(NSScreen *screen, uint64_t generation, int 
     });
 }
 
-static void pruneDeadWindowEntriesLive(void);
-static NSArray<RingEntry *> *reconcileChromeEntries(NSArray<RingEntry *> *entries, NSSet<NSString *> *openTabs);
 static void refreshChromeMembershipForRing(uint64_t generation);
 
 static NSString *recentWindowKey(RingEntry *entry) {
@@ -2423,80 +2416,6 @@ static void showRing(uint64_t generation) {
 static AXUIElementRef findTabButton(AXUIElementRef parent, NSString *title, int depth);
 static BOOL setChromeActiveTabWithIndex(pid_t pid, NSString *windowID, NSString *tabID, NSUInteger tabIndex1Based);
 static NSString *chromeActiveTab(pid_t pid, NSString *windowID, NSString **urlOut);
-
-typedef CFArrayRef (*CopySpacesForWindowsFunction)(int connection, int selector, CFArrayRef windows);
-typedef CFArrayRef (*CopyManagedDisplaySpacesFunction)(int connection);
-
-static CopySpacesForWindowsFunction copySpacesForWindows(void) {
-    static CopySpacesForWindowsFunction function;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
-        function = (CopySpacesForWindowsFunction)dlsym(RTLD_DEFAULT, "SLSCopySpacesForWindows");
-    });
-    return function;
-}
-
-static CopyManagedDisplaySpacesFunction copyManagedDisplaySpaces(void) {
-    static CopyManagedDisplaySpacesFunction function;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
-        function = (CopyManagedDisplaySpacesFunction)dlsym(RTLD_DEFAULT, "SLSCopyManagedDisplaySpaces");
-    });
-    return function;
-}
-
-// Space id of one window. Empty result means the window is not on a desktop
-// (a helper surface). Several windows at once return the set of spaces, not
-// one id per window, so this stays a single-window call.
-static uint64_t spaceIDForWindow(CGWindowID windowID) {
-    CopySpacesForWindowsFunction copySpaces = copySpacesForWindows();
-    if (!copySpaces || windowID == kCGNullWindowID) return 0;
-    NSNumber *boxed = @(windowID);
-    const void *pointer = (__bridge const void *)boxed;
-    CFArrayRef windows = CFArrayCreate(NULL, &pointer, 1, &kCFTypeArrayCallBacks);
-    CFArrayRef spaces = copySpaces(CGSMainConnectionID(), 7, windows);
-    uint64_t spaceID = 0;
-    if (spaces && CFArrayGetCount(spaces) > 0) {
-        CFTypeRef value = CFArrayGetValueAtIndex(spaces, 0);
-        if (value && CFGetTypeID(value) == CFNumberGetTypeID()) {
-            CFNumberGetValue(value, kCFNumberSInt64Type, &spaceID);
-        }
-    }
-    if (spaces) CFRelease(spaces);
-    CFRelease(windows);
-    return spaceID;
-}
-
-static void collectActiveSpaceIDs(id value, NSMutableSet<NSNumber *> *spaceIDs) {
-    if ([value isKindOfClass:[NSArray class]]) {
-        for (id item in (NSArray *)value) collectActiveSpaceIDs(item, spaceIDs);
-        return;
-    }
-    if (![value isKindOfClass:[NSDictionary class]]) return;
-    NSDictionary *info = value;
-    NSDictionary *current = info[@"Current Space"];
-    if ([current isKindOfClass:[NSDictionary class]] && current[@"id64"]) {
-        [spaceIDs addObject:current[@"id64"]];
-    }
-    for (id child in info.allValues) {
-        if ([child isKindOfClass:[NSArray class]] || [child isKindOfClass:[NSDictionary class]]) {
-            collectActiveSpaceIDs(child, spaceIDs);
-        }
-    }
-}
-
-static NSSet<NSNumber *> *activeSpaceIDs(void) {
-    CopyManagedDisplaySpacesFunction copySpaces = copyManagedDisplaySpaces();
-    if (!copySpaces) return [NSSet set];
-    CFArrayRef displays = copySpaces(CGSMainConnectionID());
-    if (!displays) return [NSSet set];
-    NSMutableSet<NSNumber *> *spaceIDs = [NSMutableSet set];
-    collectActiveSpaceIDs((__bridge NSArray *)displays, spaceIDs);
-    CFRelease(displays);
-    return spaceIDs;
-}
 
 #pragma mark - Raising the picked window
 
@@ -3023,12 +2942,6 @@ static void holdChromePrefetch(NSTimeInterval seconds) {
     }
 }
 
-static BOOL chromePrefetchIsHeld(void) {
-    @synchronized ([NSMutableDictionary class]) {
-        return NSProcessInfo.processInfo.systemUptime < g_chromePrefetchHoldUntil;
-    }
-}
-
 // With three-finger drag turned on, macOS moves the cursor while the fingers
 // pick a card. Put it back where it was when the gesture began.
 static void restoreCursorAfterGesture(void) {
@@ -3197,7 +3110,6 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
         atomic_store(&g_fourFingerReleaseCandidateNanos, 0);
     }
     diagnosticEvent(@"menu_close",@{@"selection":@(selection),@"picked":diagnosticEntry(picked)});
-    setRingPick(picked != nil, picked.isTab ? picked.chromeWindowID : nil);
     atomic_store(&g_gestureActive, false);
     atomic_store(&g_gestureEnding, false);
     // Read the card's place before the menu and its pictures go away.
@@ -3301,14 +3213,14 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
 
 #pragma mark - Card titles and Chrome tabs
 
-static NSString *axStringAttribute(AXUIElementRef element, CFStringRef attribute) {
+NSString *axStringAttribute(AXUIElementRef element, CFStringRef attribute) {
     CFTypeRef value = NULL;
     if (AXUIElementCopyAttributeValue(element, attribute, &value) != kAXErrorSuccess || !value) return nil;
     if (CFGetTypeID(value) != CFStringGetTypeID()) { CFRelease(value); return nil; }
     return CFBridgingRelease(value);
 }
 
-static NSString *visibleTabTitle(NSString *title) {
+NSString *visibleTabTitle(NSString *title) {
     NSString *memorySuffix = @" - Memory usage - ";
     NSRange suffixRange = [title rangeOfString:memorySuffix options:NSBackwardsSearch];
     if (suffixRange.location != NSNotFound) return [title substringToIndex:suffixRange.location];
@@ -3394,16 +3306,6 @@ static void drawCardLabel(NSString *text, NSRect cardRect, BOOL truncateMiddle, 
        withAttributes:drawAttr];
 }
 
-static NSString *chromeHostFromEntry(RingEntry *entry) {
-    NSURLComponents *parts = [NSURLComponents componentsWithString:entry.tabURL ?: @""];
-    NSString *host = parts.host.length ? parts.host : (parts.scheme.length ? parts.scheme : @"");
-    if ([host hasPrefix:@"www."]) host = [host substringFromIndex:4];
-    if (host.length) return host;
-    NSString *title = chromeDisplayTitle(entry);
-    if ([title localizedCaseInsensitiveContainsString:@"youtube"]) return @"youtube.com";
-    return @"Google Chrome";
-}
-
 static NSString *youtubeVideoIDFromURL(NSString *urlString) {
     if (!urlString.length) return nil;
     NSURLComponents *parts = [NSURLComponents componentsWithString:urlString];
@@ -3433,7 +3335,7 @@ static NSString *youtubeVideoIDFromURL(NSString *urlString) {
     return nil;
 }
 
-static void collectTabButtons(AXUIElementRef parent, NSMutableArray<NSDictionary *> *tabs, int depth) {
+void collectTabButtons(AXUIElementRef parent, NSMutableArray<NSDictionary *> *tabs, int depth) {
     if (!parent || depth > 8) return;
     AXUIElementSetMessagingTimeout(parent, 0.080f);
     CFTypeRef childrenValue = NULL;
@@ -3500,27 +3402,6 @@ static void collectTabButtons(AXUIElementRef parent, NSMutableArray<NSDictionary
     CFRelease(childrenValue);
 }
 
-static BOOL tabElementIsInCurrentWindowTabList(AXUIElementRef windowElement, AXUIElementRef tabElement) {
-    if (!windowElement || !tabElement) return YES;
-
-    CFTypeRef childrenValue = NULL;
-    AXError childrenErr = AXUIElementCopyAttributeValue(windowElement, kAXChildrenAttribute, &childrenValue);
-    if (childrenErr != kAXErrorSuccess || !childrenValue || CFGetTypeID(childrenValue) != CFArrayGetTypeID()) {
-        if (childrenValue) CFRelease(childrenValue);
-        // An unavailable AX tree is not proof that a tab was closed.
-        return YES;
-    }
-    CFRelease(childrenValue);
-
-    NSMutableArray<NSDictionary *> *currentTabs = [NSMutableArray array];
-    collectTabButtons(windowElement, currentTabs, 0);
-    for (NSDictionary *tabInfo in currentTabs) {
-        AXUIElementRef currentTab = (__bridge AXUIElementRef)tabInfo[@"element"];
-        if (currentTab && CFEqual(tabElement, currentTab)) return YES;
-    }
-    return NO;
-}
-
 static AXUIElementRef findTabButton(AXUIElementRef parent, NSString *title, int depth) {
     if (!parent || depth > 8 || !title.length) return NULL;
     AXUIElementSetMessagingTimeout(parent, 0.2f);
@@ -3569,121 +3450,7 @@ static AXUIElementRef findTabButton(AXUIElementRef parent, NSString *title, int 
     return found;
 }
 
-static BOOL axWindowBounds(AXUIElementRef window, CGRect *boundsOut) {
-    CFTypeRef positionValue = NULL, sizeValue = NULL;
-    CGPoint position = CGPointZero;
-    CGSize size = CGSizeZero;
-    BOOL hasPosition = AXUIElementCopyAttributeValue(window, kAXPositionAttribute, &positionValue) == kAXErrorSuccess &&
-        positionValue && AXValueGetTypeID() == CFGetTypeID(positionValue) &&
-        AXValueGetValue((AXValueRef)positionValue, kAXValueCGPointType, &position);
-    BOOL hasSize = AXUIElementCopyAttributeValue(window, kAXSizeAttribute, &sizeValue) == kAXErrorSuccess &&
-        sizeValue && AXValueGetTypeID() == CFGetTypeID(sizeValue) &&
-        AXValueGetValue((AXValueRef)sizeValue, kAXValueCGSizeType, &size);
-    if (positionValue) CFRelease(positionValue);
-    if (sizeValue) CFRelease(sizeValue);
-    if (hasPosition && hasSize && boundsOut) *boundsOut = CGRectMake(position.x, position.y, size.width, size.height);
-    return hasPosition && hasSize;
-}
-
 #pragma mark - Window scan
-
-// Window titles are shortened differently by the app and by the window server
-// ("runs..." against "run…."), so a shared beginning also counts as a match.
-static BOOL windowTitlesMatch(NSString *a, NSString *b) {
-    if (!a.length || !b.length) return NO;
-    if ([a localizedCaseInsensitiveContainsString:b] || [b localizedCaseInsensitiveContainsString:a]) return YES;
-    NSCharacterSet *trim = [NSCharacterSet characterSetWithCharactersInString:@"….· "];
-    NSString *left = [[a lowercaseString] stringByTrimmingCharactersInSet:trim];
-    NSString *right = [[b lowercaseString] stringByTrimmingCharactersInSet:trim];
-    NSString *common = [left commonPrefixWithString:right options:0];
-    return common.length >= MIN((NSUInteger)16, MIN(left.length, right.length));
-}
-
-static CGWindowID matchingCGWindowID(pid_t pid, CGRect bounds, NSString *windowTitle,
-                                     NSArray<NSDictionary *> *windowInfos, NSSet<NSNumber *> *usedIDs) {
-    CGWindowID bestID = kCGNullWindowID;
-    double bestScore = DBL_MAX;
-    for (NSDictionary *info in windowInfos) {
-        if ([info[(id)kCGWindowOwnerPID] intValue] != pid || [info[(id)kCGWindowLayer] intValue] != 0) continue;
-        NSNumber *windowNumber = info[(id)kCGWindowNumber];
-        if ([usedIDs containsObject:windowNumber]) continue;
-        NSDictionary *candidate = info[(id)kCGWindowBounds];
-        if (![candidate isKindOfClass:[NSDictionary class]]) continue;
-        // Chrome keeps hidden helper surfaces (1x1, a 30 px strip, popups).
-        // They are never the browser window.
-        if ([candidate[@"Width"] doubleValue] < 100 || [candidate[@"Height"] doubleValue] < 60) continue;
-        double geometry = fabs(bounds.origin.x - [candidate[@"X"] doubleValue]) +
-            fabs(bounds.origin.y - [candidate[@"Y"] doubleValue]) +
-            fabs(bounds.size.width - [candidate[@"Width"] doubleValue]) +
-            fabs(bounds.size.height - [candidate[@"Height"] doubleValue]);
-        double score = geometry;
-        NSString *candidateTitle = info[(id)kCGWindowName];
-        if (windowTitle.length) {
-            if (windowTitlesMatch(candidateTitle, windowTitle)) {
-                score -= 1000000.0;
-            } else {
-                // An untitled surface is no better than a window with another title.
-                score += 10000.0;
-            }
-        }
-        // Bounds can differ a lot (Stage Manager shrinks windows), so a window
-        // that is actually on screen beats a hidden one. Two maximized windows
-        // on different desktops share a frame; that penalty would always keep
-        // the one in front and hand its id to the window behind it.
-        if (![info[(id)kCGWindowIsOnscreen] boolValue] && geometry > 48.0) score += 5000.0;
-        if (score < bestScore) {
-            bestScore = score;
-            bestID = windowNumber.unsignedIntValue;
-        }
-    }
-    return bestID;
-}
-
-static CGWindowID matchingTabCGWindowID(pid_t pid, CGRect bounds, NSString *tabTitle,
-                                        NSArray<NSDictionary *> *windowInfos, NSSet<NSNumber *> *usedIDs) {
-    if (!tabTitle.length) return kCGNullWindowID;
-    CGWindowID bestID = kCGNullWindowID;
-    double bestScore = DBL_MAX;
-    NSString *cleanTabTitle = visibleTabTitle(tabTitle);
-    if (!cleanTabTitle.length) cleanTabTitle = tabTitle;
-    for (NSDictionary *info in windowInfos) {
-        if ([info[(id)kCGWindowOwnerPID] intValue] != pid || [info[(id)kCGWindowLayer] intValue] != 0) continue;
-        NSNumber *windowNumber = info[(id)kCGWindowNumber];
-        if ([usedIDs containsObject:windowNumber]) continue;
-        NSDictionary *candidate = info[(id)kCGWindowBounds];
-        if (![candidate isKindOfClass:[NSDictionary class]]) continue;
-        NSString *candidateTitle = info[(id)kCGWindowName];
-        if (!candidateTitle.length) continue;
-
-        BOOL matches = [candidateTitle localizedCaseInsensitiveContainsString:cleanTabTitle] ||
-                       [cleanTabTitle localizedCaseInsensitiveContainsString:candidateTitle] ||
-                       [candidateTitle localizedCaseInsensitiveContainsString:tabTitle] ||
-                       [tabTitle localizedCaseInsensitiveContainsString:candidateTitle];
-        if (!matches) continue;
-
-        double score = fabs(bounds.origin.x - [candidate[@"X"] doubleValue]) +
-            fabs(bounds.origin.y - [candidate[@"Y"] doubleValue]) +
-            fabs(bounds.size.width - [candidate[@"Width"] doubleValue]) +
-            fabs(bounds.size.height - [candidate[@"Height"] doubleValue]);
-
-        if ([candidateTitle localizedCaseInsensitiveCompare:cleanTabTitle] == NSOrderedSame ||
-            [candidateTitle localizedCaseInsensitiveCompare:tabTitle] == NSOrderedSame) {
-            score -= 1000000.0;
-        }
-
-        if (score < bestScore) {
-            bestScore = score;
-            bestID = windowNumber.unsignedIntValue;
-        }
-    }
-    return bestID;
-}
-
-static CGWindowID axWindowID(AXUIElementRef window) {
-    CGWindowID windowID = kCGNullWindowID;
-    if (!window || _AXUIElementGetWindow(window, &windowID) != kAXErrorSuccess) return kCGNullWindowID;
-    return windowID;
-}
 
 static NSString *normalizedTabURL(NSString *urlString) {
     if (!urlString.length) return @"";
@@ -3802,7 +3569,6 @@ static NSArray<RingEntry *> *entriesWorthShowing(NSArray<RingEntry *> *entries) 
 
 // "windowID:tabID" of every open Chrome tab, or nil when that cannot be known
 // right now (Chrome not running, no Automation access, script error).
-static NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid);
 static NSSet<NSString *> *liveChromeTabs(NSArray<RingEntry *> *entries) {
     NSMutableSet<NSNumber *> *pids=[NSMutableSet set];
     for (RingEntry *entry in entries) if (entry.chromeTabID.length)
@@ -3824,7 +3590,7 @@ static NSInteger chromeTabMembership(RingEntry *entry, NSSet<NSString *> *openTa
 }
 
 // Identitet je proces + prozor + tab. Dva taba istog linka ostaju odvojena.
-static NSArray<RingEntry *> *reconcileChromeEntries(NSArray<RingEntry *> *entries, NSSet<NSString *> *openTabs) {
+NSArray<RingEntry *> *reconcileChromeEntries(NSArray<RingEntry *> *entries, NSSet<NSString *> *openTabs) {
     NSMutableSet<NSString *> *seen=[NSMutableSet set];
     NSMutableArray<RingEntry *> *result=[NSMutableArray arrayWithCapacity:entries.count];
     for (RingEntry *entry in entries) {
@@ -3874,209 +3640,8 @@ static void refreshChromeMembershipForRing(uint64_t generation) {
     });
 }
 
-static void pruneDeadWindowEntriesLive(void) {
-    if (atomic_load(&g_gestureActive)) return;
-    if (!g_windowEntries || !g_windowEntries.count) return;
-    // A tab closed in Chrome keeps its window, so the CG check below misses it.
-    BOOL hasChromeTabs = NO;
-    for (RingEntry *entry in g_windowEntries) {
-        if (entry.chromeTabID.length) { hasChromeTabs = YES; break; }
-    }
-    NSSet<NSString *> *openChromeTabs = hasChromeTabs ? liveChromeTabs(g_windowEntries) : nil;
-
-    CFArrayRef allWindows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
-    BOOL canCheckWindowIDs = (allWindows != NULL);
-    NSMutableSet<NSNumber *> *liveWindowIDs = [NSMutableSet set];
-    if (allWindows) {
-        CFIndex count = CFArrayGetCount(allWindows);
-        for (CFIndex i = 0; i < count; i++) {
-            NSDictionary *info = (__bridge NSDictionary *)CFArrayGetValueAtIndex(allWindows, i);
-            NSNumber *wid = info[(id)kCGWindowNumber];
-            if (wid) [liveWindowIDs addObject:wid];
-        }
-        CFRelease(allWindows);
-    }
-
-    NSMutableArray<RingEntry *> *validEntries = [NSMutableArray arrayWithCapacity:g_windowEntries.count];
-    NSMutableArray<NSNumber *> *deadWindowIDs = [NSMutableArray array];
-    NSMutableArray<NSString *> *deadTabKeys = [NSMutableArray array];
-    BOOL changed = NO;
-
-    for (RingEntry *entry in g_windowEntries) {
-        // Fast terminated app check
-        if (!entry.application || entry.application.isTerminated) {
-            changed = YES;
-            if (entry.windowID != kCGNullWindowID) [deadWindowIDs addObject:@(entry.windowID)];
-            if (entry.isTab) [deadTabKeys addObject:tabThumbnailKey(entry)];
-            continue;
-        }
-
-        // Check if application process is still alive in OS
-        pid_t pid = entry.application.processIdentifier;
-        if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) {
-            changed = YES;
-            if (entry.windowID != kCGNullWindowID) [deadWindowIDs addObject:@(entry.windowID)];
-            if (entry.isTab) [deadTabKeys addObject:tabThumbnailKey(entry)];
-            continue;
-        }
-
-        NSInteger membership=chromeTabMembership(entry,openChromeTabs);
-        if (membership==0) {
-            changed=YES;
-            [deadTabKeys addObject:tabThumbnailKey(entry)];
-            continue;
-        }
-        // Chrome potvrđuje postojanje konkretnog taba. Njegova CG površina
-        // može nestati ili se promeniti dok se drugi tab istog naslova zatvara.
-        BOOL windowAliveInCG=membership==1 || (entry.windowID!=kCGNullWindowID &&
-            (!canCheckWindowIDs || [liveWindowIDs containsObject:@(entry.windowID)]));
-        if (membership!=1 && canCheckWindowIDs && entry.windowID!=kCGNullWindowID && !windowAliveInCG) {
-            changed=YES;
-            [deadWindowIDs addObject:@(entry.windowID)];
-            if (entry.isTab) [deadTabKeys addObject:tabThumbnailKey(entry)];
-            continue;
-        }
-
-        // Accessibility window check (only if windowID was unknown)
-        if (!windowAliveInCG && entry.accessibilityWindowObject) {
-            AXUIElementRef winElem = (__bridge AXUIElementRef)entry.accessibilityWindowObject;
-            AXUIElementSetMessagingTimeout(winElem, 0.010f);
-            CFTypeRef roleVal = NULL;
-            AXError err = AXUIElementCopyAttributeValue(winElem, kAXRoleAttribute, &roleVal);
-            if (err == kAXErrorInvalidUIElement || err == kAXErrorCannotComplete) {
-                changed = YES;
-                if (entry.windowID != kCGNullWindowID) [deadWindowIDs addObject:@(entry.windowID)];
-                if (entry.isTab) [deadTabKeys addObject:tabThumbnailKey(entry)];
-                continue;
-            }
-            if (roleVal) CFRelease(roleVal);
-        }
-
-        // For tabs: check if accessibility tab element is still alive and attached to parent
-        if (membership!=1 && entry.isTab && entry.accessibilityTabObject) {
-            AXUIElementRef tabElem = (__bridge AXUIElementRef)entry.accessibilityTabObject;
-            AXUIElementSetMessagingTimeout(tabElem, 0.010f);
-            CFTypeRef roleVal = NULL;
-            AXError err = AXUIElementCopyAttributeValue(tabElem, kAXRoleAttribute, &roleVal);
-            if (err != kAXErrorSuccess) {
-                changed = YES;
-                [deadTabKeys addObject:tabThumbnailKey(entry)];
-                continue;
-            }
-            if (roleVal) CFRelease(roleVal);
-
-            CFTypeRef parentVal = NULL;
-            AXError parentErr = AXUIElementCopyAttributeValue(tabElem, kAXParentAttribute, &parentVal);
-            if (parentErr != kAXErrorSuccess || !parentVal) {
-                changed = YES;
-                if (parentVal) CFRelease(parentVal);
-                [deadTabKeys addObject:tabThumbnailKey(entry)];
-                continue;
-            }
-            CFRelease(parentVal);
-
-            AXUIElementRef windowElem = entry.accessibilityWindowObject
-                ? (__bridge AXUIElementRef)entry.accessibilityWindowObject : NULL;
-            if (!tabElementIsInCurrentWindowTabList(windowElem, tabElem)) {
-                changed = YES;
-                [deadTabKeys addObject:tabThumbnailKey(entry)];
-                continue;
-            }
-        }
-
-        [validEntries addObject:entry];
-    }
-
-    if (changed) {
-        g_windowEntries = validEntries;
-        atomic_store(&g_windowEntryCount, (int)validEntries.count);
-
-        void (^updateUIAndCaches)(void) = ^{
-            @synchronized ([NSMutableDictionary class]) {
-            if (g_thumbnailCache) {
-                for (NSNumber *wid in deadWindowIDs) {
-                    [g_thumbnailCache removeObjectForKey:wid];
-                    [g_windowLastCaptured removeObjectForKey:wid];
-                    [g_windowLastSeen removeObjectForKey:wid];
-                    [g_windowPIDMap removeObjectForKey:wid];
-                }
-            }
-            if (g_tabThumbnailCache) {
-                for (NSString *tKey in deadTabKeys) {
-                    [g_tabThumbnailCache removeObjectForKey:tKey];
-                    [g_tabCachedURL removeObjectForKey:tKey];
-                    [g_tabLastSeen removeObjectForKey:tKey];
-                    [g_tabPIDMap removeObjectForKey:tKey];
-                }
-            }
-            }
-            if (g_ringView) {
-                g_ringView.entries = validEntries;
-                [g_ringView setNeedsDisplay:YES];
-            }
-        };
-
-        if ([NSThread isMainThread]) {
-            updateUIAndCaches();
-        } else {
-            dispatch_async(dispatch_get_main_queue(), updateUIAndCaches);
-        }
-        fprintf(stderr, "[prune] Live pruned dead entries on gesture start: now %lu entries\n", (unsigned long)validEntries.count);
-    }
-}
-
-static NSDictionary<NSNumber *, NSString *> *fetchFinderPaths(void) {
-    static NSAppleScript *s_finderScript = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        NSString *src = @"tell application \"Finder\"\n"
-                         "  set out to \"\"\n"
-                         "  repeat with i from 1 to count of windows\n"
-                         "    try\n"
-                         "      set wid to id of window i\n"
-                         "      set u to URL of target of window i\n"
-                         "      set out to out & wid & \"|\" & u & linefeed\n"
-                         "    end try\n"
-                         "  end repeat\n"
-                         "  return out\n"
-                         "end tell";
-        s_finderScript = [[NSAppleScript alloc] initWithSource:src];
-        [s_finderScript compileAndReturnError:nil];
-    });
-    if (!s_finderScript) return @{};
-    NSDictionary *error = nil;
-    NSAppleEventDescriptor *desc = nil;
-    @synchronized (s_finderScript) {
-        desc = [s_finderScript executeAndReturnError:&error];
-    }
-    if (error || !desc.stringValue) return @{};
-    NSMutableDictionary<NSNumber *, NSString *> *map = [NSMutableDictionary dictionary];
-    NSString *raw = desc.stringValue;
-    NSString *homeDir = NSHomeDirectory();
-    for (NSString *line in [raw componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-        NSArray<NSString *> *parts = [line componentsSeparatedByString:@"|"];
-        if (parts.count == 2) {
-            unsigned int wid = (unsigned int)parts[0].integerValue;
-            NSString *urlStr = [parts[1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-            NSURL *url = [NSURL URLWithString:urlStr];
-            if (url.path.length > 0) {
-                NSString *path = url.path;
-                if ([path hasPrefix:homeDir]) {
-                    path = [@"~" stringByAppendingString:[path substringFromIndex:homeDir.length]];
-                }
-                // Strip trailing slash if present (except root)
-                if (path.length > 1 && [path hasSuffix:@"/"]) {
-                    path = [path substringToIndex:path.length - 1];
-                }
-                map[@(wid)] = path;
-            }
-        }
-    }
-    return map;
-}
-
 // Upit je vezan za PID, jer Chrome za snimanje može imati isti bundle ID.
-static NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid) {
+NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid) {
     @synchronized ([SBApplication class]) {
     if (!ensureChromeAutomation(YES)) return nil;
     NSMutableArray<NSDictionary *> *rows=[NSMutableArray array];
@@ -4227,581 +3792,6 @@ static BOOL setChromeActiveTabWithIndex(pid_t pid, NSString *windowID, NSString 
 }
 
 // A second surface of an already listed window: no title and mostly inside
-// it, or the same title in practically the same frame. Affinity adds one when
-// a document opens; without this check it became a duplicate card. Callers
-// compare only windows that are both visible or both hidden, so two maximized
-// windows with one title in different Spaces stay two cards.
-static BOOL isTwinSurface(CGRect bounds, NSString *title, RingEntry *listed, uint64_t candidateSpaceID) {
-    if (candidateSpaceID && listed.spaceID && candidateSpaceID != listed.spaceID) return NO;
-    CGRect overlap = CGRectIntersection(bounds, listed.windowBounds);
-    if (CGRectIsNull(overlap) || bounds.size.width <= 0 || bounds.size.height <= 0) return NO;
-    if (!title.length) {
-        return overlap.size.width * overlap.size.height >= bounds.size.width * bounds.size.height * 0.85;
-    }
-    BOOL sameFrame = fabs(bounds.origin.x - listed.windowBounds.origin.x) <= 12 &&
-                     fabs(bounds.origin.y - listed.windowBounds.origin.y) <= 12 &&
-                     fabs(bounds.size.width - listed.windowBounds.size.width) <= 12 &&
-                     fabs(bounds.size.height - listed.windowBounds.size.height) <= 12;
-    return sameFrame && [listed.windowTitle isEqualToString:title];
-}
-
-// Diagnostics only: without Screen Recording CG hides window titles, which
-// changes which untitled-surface rules apply. The dump tool sets this to see
-// the list the installed app (which has titles) would build.
-static BOOL g_assumeWindowTitlesForDiagnostics = NO;
-// --dump-windows --no-ax: the installed app often runs without Accessibility,
-// so every non-Chrome window comes from the CG fallback alone.
-static BOOL g_ignoreAccessibilityForDiagnostics = NO;
-
-static NSArray<RingEntry *> *collectOpenWindows(void) {
-    NSMutableDictionary<NSNumber *, NSRunningApplication *> *appsByPID = [NSMutableDictionary dictionary];
-    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
-        // Our own settings window makes this app regular while it is open; it
-        // is never a card, and raising it from the activation queue crashed
-        // AppKit (window ordering is main-thread only).
-        if (app.activationPolicy == NSApplicationActivationPolicyRegular && !app.isTerminated &&
-            app.processIdentifier != getpid() &&
-            ![app.bundleIdentifier isEqualToString:@"com.milev.touchpad-layout-preview"]) {
-            appsByPID[@(app.processIdentifier)] = app;
-        }
-    }
-
-    BOOL finderRunning = NO;
-    for (NSRunningApplication *a in appsByPID.allValues) {
-        if ([a.bundleIdentifier isEqualToString:@"com.apple.finder"]) {
-            finderRunning = YES;
-            break;
-        }
-    }
-    NSDictionary<NSNumber *, NSString *> *finderPaths = finderRunning ? fetchFinderPaths() : @{};
-
-    CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
-                                                     kCGNullWindowID);
-    NSArray<NSDictionary *> *windowInfos = windows ? CFBridgingRelease(windows) : @[];
-    if (g_assumeWindowTitlesForDiagnostics) {
-        NSMutableArray<NSDictionary *> *titled = [NSMutableArray arrayWithCapacity:windowInfos.count];
-        for (NSDictionary *info in windowInfos) {
-            NSString *name = info[(id)kCGWindowName];
-            if ([name isKindOfClass:[NSString class]] && name.length) { [titled addObject:info]; continue; }
-            NSMutableDictionary *copy = [info mutableCopy];
-            copy[(id)kCGWindowName] = [NSString stringWithFormat:@"window %@", info[(id)kCGWindowNumber]];
-            [titled addObject:copy];
-        }
-        windowInfos = titled;
-    }
-    NSMutableDictionary<NSNumber *, NSString *> *cgTitlesByWindowID = [NSMutableDictionary dictionary];
-    for (NSDictionary *windowInfo in windowInfos) {
-        NSNumber *windowID = windowInfo[(id)kCGWindowNumber];
-        if (!windowID) continue;
-        NSString *cgTitle = windowInfo[(id)kCGWindowName];
-        cgTitlesByWindowID[windowID] = [cgTitle isKindOfClass:[NSString class]] ? cgTitle : @"";
-    }
-    // Apps that have a real titled window. Their untitled hidden windows are
-    // helpers (WhatsApp and Terminal keep a 500x500 one), not extra cards.
-    NSMutableSet<NSNumber *> *pidsWithTitledWindow = [NSMutableSet set];
-    for (NSDictionary *info in windowInfos) {
-        if ([info[(id)kCGWindowLayer] intValue] != 0) continue;
-        NSString *name = info[(id)kCGWindowName];
-        if ([name isKindOfClass:[NSString class]] && name.length && info[(id)kCGWindowOwnerPID]) {
-            [pidsWithTitledWindow addObject:info[(id)kCGWindowOwnerPID]];
-        }
-    }
-    NSMutableSet<NSNumber *> *onScreenWindowIDs = [NSMutableSet set];
-    for (NSDictionary *info in windowInfos) {
-        if ([info[(id)kCGWindowIsOnscreen] boolValue] && info[(id)kCGWindowNumber]) {
-            [onScreenWindowIDs addObject:info[(id)kCGWindowNumber]];
-        }
-    }
-    NSMutableArray<RingEntry *> *entries = [NSMutableArray array];
-    // Window presence comes from the complete CG list. AX is used to enrich
-    // windows with tab information, not to decide whether an app was handled.
-    NSMutableSet<NSNumber *> *handledTabWindowIDs = [NSMutableSet set];
-    // A running process can retain CG helper surfaces after its last window
-    // closes. A successful empty inventory must suppress those fallback cards.
-    NSMutableSet<NSNumber *> *pidsWithoutOpenWindows = [NSMutableSet set];
-    // Every window id AX reported, and the apps whose AX list covered all of
-    // their windows (each one had an id). For those apps an off-screen CG
-    // window on the visible desktop that AX does not know is ordered out
-    // (Zoom keeps several) and cannot be raised, so it is not a card.
-    NSMutableSet<NSNumber *> *axListedWindowIDs = [NSMutableSet set];
-    NSMutableSet<NSNumber *> *pidsWithCompleteAXList = [NSMutableSet set];
-    for (NSRunningApplication *app in appsByPID.allValues) {
-        BOOL isFinder = [app.bundleIdentifier isEqualToString:@"com.apple.finder"];
-        NSMutableSet<NSNumber *> *matchedWindowIDs = [NSMutableSet set];
-        if ([app.bundleIdentifier isEqualToString:@"com.google.Chrome"]) {
-            BOOL hasBrowserSurface=NO;
-            for (NSDictionary *info in windowInfos) if ([info[(id)kCGWindowOwnerPID] intValue]==app.processIdentifier &&
-                [info[(id)kCGWindowLayer] integerValue]==0) { hasBrowserSurface=YES; break; }
-            if (!hasBrowserSurface) continue;
-            NSArray<NSDictionary *> *chromeTabs = fetchChromeTabRows(app.processIdentifier);
-            if (chromeTabs && chromeTabs.count == 0) {
-                [pidsWithoutOpenWindows addObject:@(app.processIdentifier)];
-                continue;
-            }
-            if (chromeTabs.count) {
-                // AppleScript is authoritative for Chrome's browser windows and
-                // tabs. Mark Chrome's on-screen window records as represented so
-                // an imperfect title/bounds match cannot append a duplicate card.
-                for (NSDictionary *info in windowInfos) {
-                    if ([info[(id)kCGWindowOwnerPID] intValue] == app.processIdentifier &&
-                        [info[(id)kCGWindowLayer] integerValue] == 0) {
-                        NSNumber *windowID = info[(id)kCGWindowNumber];
-                        if (windowID) [handledTabWindowIDs addObject:windowID];
-                    }
-                }
-                NSMutableDictionary<NSNumber *, NSNumber *> *chromeWindowIDs = [NSMutableDictionary dictionary];
-                // Chrome's AX window title holds the active tab title, and the
-                // AX window knows its exact ID. Needs Accessibility; without it
-                // the list stays empty and matching falls back to CG data.
-                NSMutableArray<NSDictionary *> *chromeAXWindows = [NSMutableArray array];
-                AXUIElementRef chromeElement = AXUIElementCreateApplication(app.processIdentifier);
-                if (chromeElement) {
-                    AXUIElementSetMessagingTimeout(chromeElement, 0.3f);
-                    CFTypeRef axWindowsValue = NULL;
-                    if (AXUIElementCopyAttributeValue(chromeElement, kAXWindowsAttribute, &axWindowsValue) == kAXErrorSuccess &&
-                        axWindowsValue && CFGetTypeID(axWindowsValue) == CFArrayGetTypeID()) {
-                        for (id axWindow in (__bridge NSArray *)axWindowsValue) {
-                            CGWindowID axID = axWindowID((__bridge AXUIElementRef)axWindow);
-                            NSString *axTitle = axStringAttribute((__bridge AXUIElementRef)axWindow, kAXTitleAttribute);
-                            if (axID != kCGNullWindowID && axTitle.length) {
-                                [chromeAXWindows addObject:@{@"id": @(axID), @"title": axTitle}];
-                            }
-                        }
-                    }
-                    if (axWindowsValue) CFRelease(axWindowsValue);
-                    CFRelease(chromeElement);
-                }
-                for (NSDictionary *tabInfo in chromeTabs) {
-                    CGRect bounds = NSRectToCGRect([tabInfo[@"bounds"] rectValue]);
-                    NSString *windowTitle = tabInfo[@"windowTitle"] ?: @"";
-                    NSNumber *windowIndex = tabInfo[@"windowIndex"];
-                    NSNumber *mappedWindowID = chromeWindowIDs[windowIndex];
-                    CGWindowID windowID = mappedWindowID ? mappedWindowID.unsignedIntValue : kCGNullWindowID;
-                    if (!mappedWindowID) {
-                        for (NSDictionary *axWindow in chromeAXWindows) {
-                            if ([matchedWindowIDs containsObject:axWindow[@"id"]]) continue;
-                            if (!windowTitlesMatch(axWindow[@"title"], windowTitle)) continue;
-                            windowID = [axWindow[@"id"] unsignedIntValue];
-                            break;
-                        }
-                        if (windowID == kCGNullWindowID) {
-                            windowID = matchingCGWindowID(app.processIdentifier, bounds, windowTitle,
-                                                          windowInfos, matchedWindowIDs);
-                        }
-                    }
-                    if (!mappedWindowID) chromeWindowIDs[windowIndex] = @(windowID);
-                    if (windowID != kCGNullWindowID && !mappedWindowID) {
-                        [matchedWindowIDs addObject:@(windowID)];
-                        [handledTabWindowIDs addObject:@(windowID)];
-                    }
-
-                    RingEntry *entry = [RingEntry new];
-                    entry.application = app;
-                    entry.windowTitle = windowTitle.length ? windowTitle : (app.localizedName ?: @"Google Chrome");
-                    entry.tabAXTitle = tabInfo[@"title"];
-                    entry.tabTitle = visibleTabTitle(entry.tabAXTitle);
-                    entry.tabURL = tabInfo[@"URL"];
-                    entry.isTab = YES;
-                    entry.tabIndex = [tabInfo[@"tabIndex"] unsignedIntegerValue] - 1;
-                    entry.chromeWindowID = tabInfo[@"windowID"];
-                    entry.chromeTabID = tabInfo[@"tabID"];
-                    entry.isSelectedTab = [tabInfo[@"tabIndex"] integerValue] == [tabInfo[@"activeIndex"] integerValue];
-                    entry.icon = app.icon ?: [NSImage imageNamed:NSImageNameApplicationIcon];
-                    entry.windowID = windowID;
-                    entry.windowBounds = bounds;
-                    [entries addObject:entry];
-                }
-                static NSUInteger s_lastChromeTabLogCount = NSUIntegerMax;
-                if (chromeTabs.count != s_lastChromeTabLogCount) {
-                    s_lastChromeTabLogCount = chromeTabs.count;
-                    NSLog(@"[Chrome tabs] AppleScript listed %lu tabs", (unsigned long)chromeTabs.count);
-                }
-                continue;
-            }
-        }
-        if (g_ignoreAccessibilityForDiagnostics) continue;
-        AXUIElementRef appElement = AXUIElementCreateApplication(app.processIdentifier);
-        if (!appElement) continue;
-        CFTypeRef windowsValue = NULL;
-        if (AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute, &windowsValue) == kAXErrorSuccess &&
-            windowsValue && CFGetTypeID(windowsValue) == CFArrayGetTypeID()) {
-            CFArrayRef axWindows = (CFArrayRef)windowsValue;
-            BOOL hasUserWindow = NO;
-            BOOL everyAXWindowHasID = YES;
-            for (CFIndex wi = 0; wi < CFArrayGetCount(axWindows); wi++) {
-                AXUIElementRef axWindow = (AXUIElementRef)CFArrayGetValueAtIndex(axWindows, wi);
-                CGWindowID listedID = axWindowID(axWindow);
-                if (listedID != kCGNullWindowID) [axListedWindowIDs addObject:@(listedID)];
-                else everyAXWindowHasID = NO;
-                NSString *subrole = axStringAttribute(axWindow, kAXSubroleAttribute);
-                if (subrole && ![subrole isEqualToString:@"AXStandardWindow"] && ![subrole isEqualToString:@"AXDialog"]) {
-                    // Toolbars and panels (Zoom's interpreter bar) are not
-                    // cards; keep the CG fallback from adding them back.
-                    if (listedID != kCGNullWindowID) [handledTabWindowIDs addObject:@(listedID)];
-                    continue;
-                }
-                hasUserWindow = YES;
-                NSMutableArray<NSDictionary *> *tabs = [NSMutableArray array];
-                collectTabButtons(axWindow, tabs, 0);
-                if (tabs.count && [app.bundleIdentifier isEqualToString:@"com.google.Chrome"]) {
-                    // Chrome can publish extra compositor/Surface records through
-                    // CGWindowList. Once AX has supplied this browser window's
-                    // tabs, do not append those surfaces as separate windows.
-                    for (NSDictionary *info in windowInfos) {
-                        if ([info[(id)kCGWindowOwnerPID] intValue] == app.processIdentifier &&
-                            [info[(id)kCGWindowLayer] integerValue] == 0) {
-                            NSNumber *windowID = info[(id)kCGWindowNumber];
-                            if (windowID) [handledTabWindowIDs addObject:windowID];
-                        }
-                    }
-                }
-                CGRect bounds = CGRectZero;
-                axWindowBounds(axWindow, &bounds);
-                if (bounds.size.width < 100 || bounds.size.height < 60) continue;
-                NSString *windowTitle = axStringAttribute(axWindow, kAXTitleAttribute) ?: @"";
-                CGWindowID windowID = axWindowID(axWindow);
-                if (windowID == kCGNullWindowID || [matchedWindowIDs containsObject:@(windowID)]) {
-                    windowID = matchingCGWindowID(app.processIdentifier, bounds, windowTitle,
-                                                  windowInfos, matchedWindowIDs);
-                }
-                if (windowID != kCGNullWindowID) {
-                    [matchedWindowIDs addObject:@(windowID)];
-                    [handledTabWindowIDs addObject:@(windowID)];
-                }
-                if (!tabs.count) {
-                    // Keep CGWindowList as the authority for window existence.
-                    // AX-only/stale windows are recovered by the CG fallback below.
-                    if (windowID == kCGNullWindowID) continue;
-                    RingEntry *entry = [RingEntry new];
-                    entry.application = app;
-                    entry.windowTitle = windowTitle.length > 0 ? windowTitle : (app.localizedName ?: @"Untitled");
-                    entry.tabTitle = @"";
-                    entry.isTab = NO;
-                    entry.accessibilityWindowObject = CFBridgingRelease(CFRetain(axWindow));
-                    entry.icon = app.icon ?: [NSImage imageNamed:NSImageNameApplicationIcon];
-                    entry.windowID = windowID;
-                    entry.windowBounds = bounds;
-                    if (isFinder && entry.windowID != kCGNullWindowID && finderPaths[@(entry.windowID)]) {
-                        entry.folderPath = finderPaths[@(entry.windowID)];
-                    }
-                    [entries addObject:entry];
-                    continue;
-                }
-                BOOL anySelected = NO;
-                for (NSDictionary *tab in tabs) {
-                    if ([tab[@"selected"] boolValue]) { anySelected = YES; break; }
-                }
-                for (NSUInteger tabIndex = 0; tabIndex < tabs.count; tabIndex++) {
-                    NSDictionary *tab = tabs[tabIndex];
-                    RingEntry *entry = [RingEntry new];
-                    entry.application = app;
-                    entry.windowTitle = windowTitle;
-                    entry.tabAXTitle = tab[@"title"];
-                    entry.tabTitle = visibleTabTitle(entry.tabAXTitle);
-                    entry.isTab = YES;
-                    entry.isSelectedTab = anySelected ? [tab[@"selected"] boolValue] : (tabIndex == 0);
-                    entry.tabIndex = tabIndex;
-                    entry.accessibilityWindowObject = CFBridgingRelease(CFRetain(axWindow));
-                    entry.accessibilityTabObject = tab[@"element"];
-                    entry.icon = app.icon ?: [NSImage imageNamed:NSImageNameApplicationIcon];
-
-                    CGWindowID specificTabWindowID = kCGNullWindowID;
-                    if (!entry.isSelectedTab || windowID == kCGNullWindowID) {
-                        specificTabWindowID = matchingTabCGWindowID(app.processIdentifier, bounds,
-                                                                    entry.tabAXTitle, windowInfos, matchedWindowIDs);
-                    }
-                    if (specificTabWindowID != kCGNullWindowID) {
-                        entry.windowID = specificTabWindowID;
-                        [matchedWindowIDs addObject:@(specificTabWindowID)];
-                        [handledTabWindowIDs addObject:@(specificTabWindowID)];
-                    } else {
-                        entry.windowID = windowID;
-                    }
-                    if (entry.windowID == kCGNullWindowID) continue;
-                    entry.windowBounds = bounds;
-                    if (isFinder) {
-                        if (entry.windowID != kCGNullWindowID && finderPaths[@(entry.windowID)]) {
-                            entry.folderPath = finderPaths[@(entry.windowID)];
-                        } else if (windowID != kCGNullWindowID && finderPaths[@(windowID)]) {
-                            entry.folderPath = finderPaths[@(windowID)];
-                        }
-                    }
-                    [entries addObject:entry];
-                }
-            }
-            if (!hasUserWindow) [pidsWithoutOpenWindows addObject:@(app.processIdentifier)];
-            if (everyAXWindowHasID) [pidsWithCompleteAXList addObject:@(app.processIdentifier)];
-        }
-        if (windowsValue) CFRelease(windowsValue);
-        CFRelease(appElement);
-    }
-    for (RingEntry *entry in entries) {
-        if (entry.windowID != kCGNullWindowID && entry.spaceID == 0) {
-            entry.spaceID = spaceIDForWindow(entry.windowID);
-        }
-    }
-    NSSet<NSNumber *> *activeSpaces = nil;
-    for (NSDictionary *info in windowInfos) {
-        NSNumber *layer = info[(id)kCGWindowLayer];
-        NSNumber *pid = info[(id)kCGWindowOwnerPID];
-        if (layer.integerValue != 0 || !pid) continue;
-        NSRunningApplication *app = appsByPID[pid];
-        if (!app) continue;
-        if ([pidsWithoutOpenWindows containsObject:pid]) continue;
-        NSNumber *winNum = info[(id)kCGWindowNumber];
-        if (winNum && [handledTabWindowIDs containsObject:winNum]) continue;
-
-        NSString *title = info[(id)kCGWindowName];
-
-        NSDictionary *bounds = info[(id)kCGWindowBounds];
-        CGRect windowBounds = CGRectZero;
-        if ([bounds isKindOfClass:[NSDictionary class]]) {
-            windowBounds = CGRectMake([bounds[@"X"] doubleValue], [bounds[@"Y"] doubleValue],
-                                      [bounds[@"Width"] doubleValue], [bounds[@"Height"] doubleValue]);
-            CGFloat width = [bounds[@"Width"] doubleValue];
-            CGFloat height = [bounds[@"Height"] doubleValue];
-            if (width < 100 || height < 60) continue;
-            // A wide, short strip is a floating toolbar (Zoom's interpreter
-            // bar, 619x64), not a window to switch to. AX filters these by
-            // subrole, but the app often runs without Accessibility.
-            if (height < 100 && width >= 4 * height) continue;
-        } else {
-            continue;
-        }
-        if (!title.length && ![info[(id)kCGWindowIsOnscreen] boolValue] && [pidsWithTitledWindow containsObject:pid]) {
-            // Stage Manager shrinks the main window, so "inside the window"
-            // below no longer catches these helpers.
-            continue;
-        }
-        if (!title.length) {
-            BOOL hiddenSurfaceInsideWindow = NO;
-            for (NSDictionary *containerInfo in windowInfos) {
-                if ([containerInfo[(id)kCGWindowOwnerPID] intValue] != pid.intValue ||
-                    [containerInfo[(id)kCGWindowLayer] intValue] != 0) {
-                    continue;
-                }
-                NSNumber *containerID = containerInfo[(id)kCGWindowNumber];
-                if (containerID.unsignedIntValue == winNum.unsignedIntValue) continue;
-                NSDictionary *containerBoundsDict = containerInfo[(id)kCGWindowBounds];
-                if (![containerBoundsDict isKindOfClass:[NSDictionary class]]) continue;
-                CGRect containerBounds = CGRectMake([containerBoundsDict[@"X"] doubleValue],
-                                                    [containerBoundsDict[@"Y"] doubleValue],
-                                                    [containerBoundsDict[@"Width"] doubleValue],
-                                                    [containerBoundsDict[@"Height"] doubleValue]);
-                BOOL fullyContained = CGRectGetMinX(windowBounds) >= CGRectGetMinX(containerBounds) &&
-                    CGRectGetMinY(windowBounds) >= CGRectGetMinY(containerBounds) &&
-                    CGRectGetMaxX(windowBounds) <= CGRectGetMaxX(containerBounds) &&
-                    CGRectGetMaxY(windowBounds) <= CGRectGetMaxY(containerBounds);
-                BOOL containerIsLarger = CGRectGetWidth(containerBounds) > CGRectGetWidth(windowBounds) ||
-                    CGRectGetHeight(containerBounds) > CGRectGetHeight(windowBounds);
-                if (fullyContained && containerIsLarger) {
-                    hiddenSurfaceInsideWindow = YES;
-                    break;
-                }
-            }
-            if (hiddenSurfaceInsideWindow) continue;
-        }
-        BOOL twin = NO;
-        BOOL onScreen = [info[(id)kCGWindowIsOnscreen] boolValue];
-        uint64_t candidateSpaceID = spaceIDForWindow([info[(id)kCGWindowNumber] unsignedIntValue]);
-        if (!onScreen && !app.hidden && copySpacesForWindows() && [pidsWithCompleteAXList containsObject:pid] &&
-            ![axListedWindowIDs containsObject:winNum]) {
-            // Windows on another desktop stay: AX does not list them.
-            if (!activeSpaces) activeSpaces = activeSpaceIDs();
-            if (candidateSpaceID == 0 || [activeSpaces containsObject:@(candidateSpaceID)]) continue;
-        }
-        for (RingEntry *listed in entries) {
-            if (listed.application.processIdentifier != pid.intValue || listed.isTab) continue;
-            if ([onScreenWindowIDs containsObject:@(listed.windowID)] != onScreen) continue;
-            if (isTwinSurface(windowBounds, title, listed, candidateSpaceID)) { twin = YES; break; }
-        }
-        if (twin) continue;   // the window list is front to back, so the first one stays
-        RingEntry *entry = [RingEntry new];
-        entry.application = app;
-        entry.windowTitle = title.length ? title : (app.localizedName ?: @"Window");
-        entry.tabTitle = @"";
-        entry.icon = app.icon ?: [NSImage imageNamed:NSImageNameApplicationIcon];
-        entry.windowID = [info[(id)kCGWindowNumber] unsignedIntValue];
-        entry.spaceID = candidateSpaceID;
-        entry.windowBounds = windowBounds;
-        if ([app.bundleIdentifier isEqualToString:@"com.apple.finder"] && entry.windowID != kCGNullWindowID && finderPaths[@(entry.windowID)]) {
-            entry.folderPath = finderPaths[@(entry.windowID)];
-        }
-        [entries addObject:entry];
-    }
-
-    entries=[reconcileChromeEntries(entries,nil) mutableCopy];
-
-    // Reconcile AX-enriched entries with CG-only window records after collecting
-    // both sources. Distinct tabs in one browser window share a CG window ID and
-    // bounds, so keep them when their tab indices differ.
-    NSMutableArray<RingEntry *> *mergedEntries = [NSMutableArray arrayWithCapacity:entries.count];
-    for (RingEntry *candidate in entries) {
-        NSUInteger duplicateIndex = NSNotFound;
-        for (NSUInteger i = 0; i < mergedEntries.count; i++) {
-            RingEntry *existing = mergedEntries[i];
-            BOOL sameProcess = existing.application && candidate.application &&
-                existing.application.processIdentifier == candidate.application.processIdentifier;
-            BOOL sameWindowID = existing.windowID != kCGNullWindowID &&
-                existing.windowID == candidate.windowID;
-            // Two maximized windows on different desktops share a frame and
-            // often a title. They are not two records of one window.
-            BOOL differentSpaces = existing.spaceID && candidate.spaceID &&
-                existing.spaceID != candidate.spaceID;
-            if (differentSpaces) continue;
-            BOOL hasBounds = existing.windowBounds.size.width > 0 && existing.windowBounds.size.height > 0 &&
-                candidate.windowBounds.size.width > 0 && candidate.windowBounds.size.height > 0;
-            BOOL sameBounds = sameProcess && hasBounds &&
-                fabs(existing.windowBounds.origin.x - candidate.windowBounds.origin.x) <= 4.0 &&
-                fabs(existing.windowBounds.origin.y - candidate.windowBounds.origin.y) <= 4.0 &&
-                fabs(existing.windowBounds.size.width - candidate.windowBounds.size.width) <= 4.0 &&
-                fabs(existing.windowBounds.size.height - candidate.windowBounds.size.height) <= 4.0;
-            NSString *existingCGTitle = cgTitlesByWindowID[@(existing.windowID)] ?: existing.windowTitle;
-            NSString *candidateCGTitle = cgTitlesByWindowID[@(candidate.windowID)] ?: candidate.windowTitle;
-            BOOL differentNamedWindows = existingCGTitle.length > 0 && candidateCGTitle.length > 0 &&
-                [existingCGTitle localizedCaseInsensitiveCompare:candidateCGTitle] != NSOrderedSame;
-            if (!sameWindowID && (!sameBounds || differentNamedWindows)) continue;
-
-            BOOL separateTabs = sameProcess && existing.isTab && candidate.isTab &&
-                ((existing.chromeTabID.length && candidate.chromeTabID.length &&
-                  ![existing.chromeTabID isEqualToString:candidate.chromeTabID]) ||
-                 existing.tabIndex != candidate.tabIndex);
-            if (separateTabs) continue;
-            duplicateIndex = i;
-            break;
-        }
-        if (duplicateIndex == NSNotFound) {
-            [mergedEntries addObject:candidate];
-            continue;
-        }
-
-        RingEntry *existing = mergedEntries[duplicateIndex];
-        NSUInteger existingAXScore = (existing.accessibilityWindowObject ? 1 : 0) +
-            (existing.accessibilityTabObject ? 2 : 0);
-        NSUInteger candidateAXScore = (candidate.accessibilityWindowObject ? 1 : 0) +
-            (candidate.accessibilityTabObject ? 2 : 0);
-        BOOL preferCandidate = candidateAXScore > existingAXScore ||
-            (candidateAXScore == existingAXScore && candidate.isTab && !existing.isTab);
-        RingEntry *winner = preferCandidate ? candidate : existing;
-        RingEntry *discarded = preferCandidate ? existing : candidate;
-        if (!winner.accessibilityWindowObject) winner.accessibilityWindowObject = discarded.accessibilityWindowObject;
-        if (!winner.accessibilityTabObject) winner.accessibilityTabObject = discarded.accessibilityTabObject;
-        if (!winner.thumbnailData) winner.thumbnailData = discarded.thumbnailData;
-        if (!winner.thumbnail) winner.thumbnail = discarded.thumbnail;
-        if (!winner.folderPath.length) winner.folderPath = discarded.folderPath;
-        if (!winner.windowTitle.length) winner.windowTitle = discarded.windowTitle;
-        if (!winner.tabTitle.length) winner.tabTitle = discarded.tabTitle;
-        if (!winner.tabAXTitle.length) winner.tabAXTitle = discarded.tabAXTitle;
-        if (!winner.tabURL.length) winner.tabURL = discarded.tabURL;
-        if (!winner.spaceID) winner.spaceID = discarded.spaceID;
-        if (!winner.chromeWindowID.length) winner.chromeWindowID = discarded.chromeWindowID;
-        if (!winner.chromeTabID.length) winner.chromeTabID = discarded.chromeTabID;
-        if (!winner.isTab && discarded.isTab) {
-            winner.isTab = YES;
-            winner.tabIndex = discarded.tabIndex;
-        }
-        if (winner.windowID == kCGNullWindowID) winner.windowID = discarded.windowID;
-        if (winner.windowBounds.size.width <= 0 || winner.windowBounds.size.height <= 0) {
-            winner.windowBounds = discarded.windowBounds;
-        }
-        winner.isSelectedTab = winner.isSelectedTab || discarded.isSelectedTab;
-        if (preferCandidate) mergedEntries[duplicateIndex] = candidate;
-    }
-    entries = mergedEntries;
-
-    // CGWindowList can expose an untitled Chrome surface beside the browser's
-    // real window. Drop that placeholder only when this Chrome process also
-    // has at least one genuinely titled window or tab; preserve a sole blank
-    // Chrome window so it remains selectable.
-    NSMutableSet<NSNumber *> *chromePIDsWithRealTitles = [NSMutableSet set];
-    for (RingEntry *entry in entries) {
-        if (![entry.application.bundleIdentifier isEqualToString:@"com.google.Chrome"]) continue;
-        BOOL hasRealWindowTitle = entry.windowTitle.length > 0 &&
-            ![entry.windowTitle isEqualToString:@"Google Chrome"];
-        if (entry.tabTitle.length > 0 || hasRealWindowTitle) {
-            [chromePIDsWithRealTitles addObject:@(entry.application.processIdentifier)];
-        }
-    }
-    NSMutableArray<RingEntry *> *filteredEntries = [NSMutableArray arrayWithCapacity:entries.count];
-    for (RingEntry *entry in entries) {
-        BOOL isChrome = [entry.application.bundleIdentifier isEqualToString:@"com.google.Chrome"];
-        BOOL isUntitledNonTabChromeWindow = isChrome && !entry.isTab && !entry.tabTitle.length &&
-            (!entry.windowTitle.length || [entry.windowTitle isEqualToString:@"Google Chrome"]);
-        BOOL chromeHasAnotherRealTitle = isChrome &&
-            [chromePIDsWithRealTitles containsObject:@(entry.application.processIdentifier)];
-        if (isUntitledNonTabChromeWindow && chromeHasAnotherRealTitle) continue;
-        [filteredEntries addObject:entry];
-    }
-    entries = filteredEntries;
-
-    // Finder tabs of one window can share a single card: the tab on screen
-    // stands for the window. Separate Finder windows keep their own cards.
-    if (atomic_load(&g_settingFinderTabsOneCard)) {
-        NSMutableDictionary<NSValue *, RingEntry *> *finderCardByWindow = [NSMutableDictionary dictionary];
-        for (RingEntry *entry in entries) {
-            if (!entry.isTab || !entry.accessibilityWindowObject ||
-                ![entry.application.bundleIdentifier isEqualToString:@"com.apple.finder"]) continue;
-            NSValue *windowKey = [NSValue valueWithPointer:(__bridge const void *)entry.accessibilityWindowObject];
-            RingEntry *current = finderCardByWindow[windowKey];
-            if (!current || (!current.isSelectedTab && entry.isSelectedTab)) finderCardByWindow[windowKey] = entry;
-        }
-        NSMutableArray<RingEntry *> *mergedFinderEntries = [NSMutableArray arrayWithCapacity:entries.count];
-        for (RingEntry *entry in entries) {
-            if (entry.isTab && entry.accessibilityWindowObject &&
-                [entry.application.bundleIdentifier isEqualToString:@"com.apple.finder"]) {
-                NSValue *windowKey = [NSValue valueWithPointer:(__bridge const void *)entry.accessibilityWindowObject];
-                if (finderCardByWindow[windowKey] != entry) continue;
-            }
-            [mergedFinderEntries addObject:entry];
-        }
-        entries = mergedFinderEntries;
-    }
-    // "Only apps": one card per app, showing the window used last. Chrome
-    // keeps a card per window, because separate windows are usually separate
-    // profiles.
-    if (atomic_load(&g_settingCardGrouping) == CardGroupingApps) {
-        NSMutableDictionary<NSNumber *, NSNumber *> *stackOrder = [NSMutableDictionary dictionary];
-        [windowInfos enumerateObjectsUsingBlock:^(NSDictionary *info, NSUInteger index, BOOL *stop) {
-            (void)stop;
-            if (info[(id)kCGWindowNumber]) stackOrder[info[(id)kCGWindowNumber]] = @(index);   // front to back
-        }];
-        NSMutableDictionary<NSString *, RingEntry *> *cardByGroup = [NSMutableDictionary dictionary];
-        NSMutableArray<NSString *> *groups = [NSMutableArray array];
-        for (RingEntry *entry in entries) {
-            BOOL isChrome = [entry.application.bundleIdentifier isEqualToString:@"com.google.Chrome"];
-            NSString *group = isChrome
-                ? [NSString stringWithFormat:@"%d:chrome:%@", entry.application.processIdentifier,
-                    entry.chromeWindowID.length ? entry.chromeWindowID : [NSString stringWithFormat:@"cg:%u",entry.windowID]]
-                : [NSString stringWithFormat:@"%d", entry.application.processIdentifier];
-            RingEntry *current = cardByGroup[group];
-            if (!current) {
-                [groups addObject:group];
-                cardByGroup[group] = entry;
-                continue;
-            }
-            // The tab on screen beats hidden tabs; then the window in front wins.
-            BOOL entryShown = !entry.isTab || entry.isSelectedTab;
-            BOOL currentShown = !current.isTab || current.isSelectedTab;
-            NSInteger entryDepth = stackOrder[@(entry.windowID)] ? stackOrder[@(entry.windowID)].integerValue : NSIntegerMax;
-            NSInteger currentDepth = stackOrder[@(current.windowID)] ? stackOrder[@(current.windowID)].integerValue : NSIntegerMax;
-            if ((entryShown && !currentShown) || (entryShown == currentShown && entryDepth < currentDepth)) {
-                cardByGroup[group] = entry;
-            }
-        }
-        NSMutableArray<RingEntry *> *appCards = [NSMutableArray arrayWithCapacity:groups.count];
-        for (NSString *group in groups) [appCards addObject:cardByGroup[group]];
-        entries = appCards;
-    }
-    [entries sortUsingComparator:^NSComparisonResult(RingEntry *a, RingEntry *b) {
-        NSComparisonResult appOrder = [a.application.localizedName localizedCaseInsensitiveCompare:b.application.localizedName];
-        if (appOrder != NSOrderedSame) return appOrder;
-        NSString *aTitle = a.folderPath.length ? a.folderPath : (a.tabTitle.length ? a.tabTitle : a.windowTitle);
-        NSString *bTitle = b.folderPath.length ? b.folderPath : (b.tabTitle.length ? b.tabTitle : b.windowTitle);
-        return [aTitle localizedCaseInsensitiveCompare:bTitle];
-    }];
-    return entries;
-}
-
 #pragma mark - Thumbnails
 
 // Failed windows (for example minimized/off-Space windows) are retried with
@@ -5266,13 +4256,6 @@ static void refreshThumbnailsNow(pid_t onlyPID, NSTimeInterval minAge) {
     });
 }
 
-static void finishChromePrefetch(BOOL succeeded) {
-    @synchronized ([NSMutableDictionary class]) {
-        g_chromePrefetchRetryAfter = succeeded ? 0 : NSProcessInfo.processInfo.systemUptime + 3.0;
-    }
-    atomic_store(&g_chromePrefetchActive, false);
-}
-
 static void scheduleChromeBackgroundPrefetch(NSArray<RingEntry *> *entries) {
     (void)entries;
 }
@@ -5289,24 +4272,6 @@ static void scheduleChromeBackgroundPrefetch(NSArray<RingEntry *> *entries) {
 // is raised for this (without activating Chrome) and the window that was in
 // front is raised again afterwards. The tab under the fingers goes first.
 static _Atomic(bool) g_hiddenTabLoaderRunning = false;
-static os_unfair_lock g_ringPickLock = OS_UNFAIR_LOCK_INIT;
-static BOOL g_ringPickMade;
-static NSString *g_ringPickedChromeWindow;   // Chrome window of the card just picked
-
-static void setRingPick(BOOL made, NSString *chromeWindowID) {
-    os_unfair_lock_lock(&g_ringPickLock);
-    g_ringPickMade = made;
-    g_ringPickedChromeWindow = [chromeWindowID copy];
-    os_unfair_lock_unlock(&g_ringPickLock);
-}
-
-static BOOL ringPickMade(NSString **chromeWindowOut) {
-    os_unfair_lock_lock(&g_ringPickLock);
-    BOOL made = g_ringPickMade;
-    if (chromeWindowOut) *chromeWindowOut = g_ringPickedChromeWindow;
-    os_unfair_lock_unlock(&g_ringPickLock);
-    return made;
-}
 
 static void loadHiddenChromeTabs(uint64_t generation) {
     // Skriveni tabovi čuvaju poslednji snimak; nikada ih ne aktiviraj radi slike.

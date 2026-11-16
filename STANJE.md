@@ -1,4 +1,7 @@
 # Stanje
+_2026-11-16, podčet 12788f89 (organizacija koda)_
+- Prikupljanje prozora je u ring_windows.m (collectOpenWindows razbijen po koracima, svaki filter CG rezerve je zasebna funkcija), a Space funkcije u ring_spaces.m. Ponašanje je isto: dump izlazi su identični pre i posle izmene, --verify i --verify-settings prolaze. Instalirano i pokrenuto.
+- Sledeći korak: testovi, pa nove funkcije. Kandidati za dalje izdvajanje: Chrome AppleScript, aktivacija prozora i crtanje kartica.
 _2026-11-16, čet 5c1f8a8d (podčet od 8502528e)_
 - Zoom u switcheru: samo prozori „Zoom Meeting“ (po instanci). Izbačeni AX paneli (interpreter toolbar), sakriveni (ordered-out) prozori na trenutnom Space-u i radio dugmad za zvuk koja su se brojala kao tabovi. Instalirano i pokrenuto.
 - 2026-11-16 (podčet 015232cf): trake „zoom audio interpreter toolbar window“ više nisu kartice ni bez Accessibility. Aplikacija nema dozvolu Accessibility (events.jsonl, permissions); radi preko CG liste. Spisak kartica je u events.jsonl (menu_open.cards, cards_changed).
