@@ -18,6 +18,7 @@
 #import "ring_spaces.h"
 #import "ring_windows.h"
 #import "ring_accessibility_notice.h"
+#import "ring_activation_check.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <math.h>
 #include <float.h>
@@ -2650,39 +2651,73 @@ static BOOL tryRaisingWindowForEntry(RingEntry *entry, uint64_t generation, NSMu
     return YES;
 }
 
-// The front window of the front app, skipping helper surfaces.
-static CGWindowID frontWindowOfApp(pid_t pid) {
-    CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
-                                                     kCGNullWindowID);
-    CGWindowID front = kCGNullWindowID;
-    for (NSDictionary *info in (__bridge NSArray *)windows) {
-        if ([info[(id)kCGWindowOwnerPID] intValue] != pid || [info[(id)kCGWindowLayer] intValue] != 0) continue;
-        NSDictionary *bounds = info[(id)kCGWindowBounds];
-        if ([bounds[@"Width"] doubleValue] < 100 || [bounds[@"Height"] doubleValue] < 60) continue;
-        front = [info[(id)kCGWindowNumber] unsignedIntValue];
-        break;
+static BOOL validChromeID(NSString *value);
+
+// Chrome's front window (AppleScript window 1), or nil when it cannot be read.
+static NSString *chromeFrontWindowID(pid_t pid) {
+    @synchronized ([SBApplication class]) {
+    if (!ensureChromeAutomation(NO)) return nil;
+    @try {
+        SBApplication *chrome=[SBApplication applicationWithProcessIdentifier:pid];
+        chrome.sendMode=kAEWaitReply | kAENeverInteract;
+        chrome.timeout=60;
+        SBElementArray *windows=[chrome valueForKey:@"windows"];
+        if (!windows.count) return nil;
+        NSString *windowID=[[[windows objectAtIndex:0] valueForKey:@"properties"][@"id"] description];
+        if (chrome.lastError || !validChromeID(windowID)) return nil;
+        return windowID;
+    } @catch (NSException *exception) { return nil; }
     }
-    if (windows) CFRelease(windows);
-    return front;
 }
 
-// Only logs: a pick that did not bring its window to the front becomes an
-// activation_failed event with what was tried.
+// Reads, without Accessibility, whether the card's window is in front: the
+// CG window list, and AppleScript for Chrome tabs. Returns the log fields;
+// outcome gets the decision (ring_activation_check.m).
+static NSDictionary *activationReport(RingEntry *entry, NSArray<NSString *> *attempts, RingActivationOutcome *outcome) {
+    NSRunningApplication *frontApp = NSWorkspace.sharedWorkspace.frontmostApplication;
+    pid_t pid = entry.application.processIdentifier;
+    RingActivationState state = {
+        .targetAppFront = frontApp.processIdentifier == pid,
+        .targetWindowExists = ringWindowExists(entry.windowID),
+        .targetWindow = entry.windowID,
+        .isChromeTab = entry.isTab && entry.chromeWindowID.length > 0,
+        .chromeFrontIsTarget = -1, .chromeTabActive = -1};
+    state.frontWindow = state.targetAppFront ? ringFrontWindowOfApp(pid) : kCGNullWindowID;
+    NSString *chromeFront = nil, *chromeActive = nil;
+    if (state.isChromeTab && state.targetWindowExists) {
+        chromeFront = chromeFrontWindowID(pid);
+        chromeActive = chromeActiveTab(pid, entry.chromeWindowID, NULL);
+        if (chromeFront) state.chromeFrontIsTarget = [chromeFront isEqualToString:entry.chromeWindowID];
+        if (chromeActive) state.chromeTabActive = [chromeActive isEqualToString:entry.chromeTabID];
+    }
+    NSString *reason = nil;
+    *outcome = ringActivationOutcome(state, &reason);
+    CGRect b = entry.windowBounds;
+    NSMutableDictionary *details = [@{
+        @"app": entry.application.localizedName ?: @"", @"bundleID": entry.application.bundleIdentifier ?: @"",
+        @"window": @(entry.windowID), @"title": entry.windowTitle ?: @"", @"tabTitle": entry.tabTitle ?: @"",
+        @"bounds": @[@(b.origin.x), @(b.origin.y), @(b.size.width), @(b.size.height)],
+        @"space": @(entry.spaceID), @"isTab": @(entry.isTab), @"attempts": attempts ?: @[],
+        @"frontApp": frontApp.bundleIdentifier ?: @"", @"frontWindow": @(state.frontWindow),
+        @"windowExists": @(state.targetWindowExists), @"reason": reason ?: @""} mutableCopy];
+    if (state.isChromeTab) {
+        details[@"chromeWindow"] = entry.chromeWindowID; details[@"chromeTab"] = entry.chromeTabID ?: @"";
+        details[@"chromeFrontWindow"] = chromeFront ?: @""; details[@"chromeActiveTab"] = chromeActive ?: @"";
+    }
+    return details;
+}
+
+// Only logs: 0.6 s after a pick, a card whose window is not in front becomes
+// activation_failed; when that cannot be decided (window closed, no front
+// window readable) it becomes activation_unverified with the reason.
 static void checkActivation(RingEntry *entry, uint64_t generation, NSArray<NSString *> *attempts) {
     if (entry.isShortcut || entry.isSettings || entry.windowID == kCGNullWindowID) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), g_windowActivationQueue, ^{
         if (generation != atomic_load(&g_gestureGeneration) || atomic_load(&g_gestureActive)) return;
-        NSRunningApplication *frontApp = NSWorkspace.sharedWorkspace.frontmostApplication;
-        pid_t pid = entry.application.processIdentifier;
-        CGWindowID frontWindow = frontApp.processIdentifier == pid ? frontWindowOfApp(pid) : kCGNullWindowID;
-        if (frontWindow == entry.windowID) return;
-        CGRect b = entry.windowBounds;
-        diagnosticEvent(@"activation_failed", @{
-            @"app": entry.application.localizedName ?: @"", @"bundleID": entry.application.bundleIdentifier ?: @"",
-            @"window": @(entry.windowID), @"title": entry.windowTitle ?: @"", @"tabTitle": entry.tabTitle ?: @"",
-            @"bounds": @[@(b.origin.x), @(b.origin.y), @(b.size.width), @(b.size.height)],
-            @"space": @(entry.spaceID), @"isTab": @(entry.isTab), @"attempts": attempts,
-            @"frontApp": frontApp.bundleIdentifier ?: @"", @"frontWindow": @(frontWindow)});
+        RingActivationOutcome outcome;
+        NSDictionary *details = activationReport(entry, attempts, &outcome);
+        if (outcome == RingActivationSucceeded) return;
+        diagnosticEvent(outcome == RingActivationFailed ? @"activation_failed" : @"activation_unverified", details);
     });
 }
 

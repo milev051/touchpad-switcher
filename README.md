@@ -187,7 +187,7 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
 | `make update` | git pull, instalacija i pokretanje nove verzije |
 | `make dist` | univerzalni binarni fajl (arm64 + x86_64) u `dist/Touchpad Switcher.zip` |
 | `make layout-preview` | prozor za vizuelni pregled rasporeda kartica, bez trackpada i dozvola |
-| `make test` | pravi kartice iz snimaka u `tests/fixtures/` i poredi ih sa očekivanim (sa i bez Accessibility) |
+| `make test` | pravi kartice iz snimaka u `tests/fixtures/` i poredi ih sa očekivanim (sa i bez Accessibility), i proverava odluke provere aktivacije |
 
 ## Dijagnostika
 
@@ -209,7 +209,11 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
   Snimak sadrži naslove prozora, pa snimaj samo potrebne aplikacije.
 - Neuspela aktivacija (izabrani prozor nije ispred posle 0,6 s) upisuje
   `activation_failed` u `events.jsonl` sa aplikacijom, prozorom, naslovom,
-  granicama, Space-om i spiskom pokušaja.
+  granicama, Space-om, spiskom pokušaja i razlogom (`reason`). Ako se to ne
+  može utvrditi (prozor zatvoren, prednji prozor nečitljiv), upisuje
+  `activation_unverified`. Provera radi bez Accessibility: CG lista prozora,
+  a za Chrome tab AppleScript (prozor 1 i aktivni tab). Odluka je u
+  `ring_activation_check.m`; uživo: `/tmp/touchpad-layout-preview --activate-card "deo naslova"`.
 - Bez Accessibility dozvole aplikacija pri startu, najviše jednom dnevno,
   nudi otvaranje System Settings (`ring_accessibility_notice.m`).
 - Test animacija bez trackpada: `defaults write com.milev.touchpad-switcher

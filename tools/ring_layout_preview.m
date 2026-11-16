@@ -903,6 +903,60 @@ static int testWindowSnapshots(NSString *folder) {
     return failures || !checks ? 1 : 0;
 }
 
+// Decisions of the activation check over hand-made states (no system access).
+static int testActivationOutcomes(void) {
+    typedef struct { const char *name; RingActivationState state; RingActivationOutcome outcome; const char *reason; } Case;
+    // targetAppFront, targetWindowExists, targetWindow, frontWindow, isChromeTab, chromeFrontIsTarget, chromeTabActive
+    Case cases[] = {
+        {"window in front", {YES, YES, 10, 10, NO, -1, -1}, RingActivationSucceeded, ""},
+        {"other window of the app in front", {YES, YES, 10, 11, NO, -1, -1}, RingActivationFailed, "other_window_front"},
+        {"other app in front", {NO, YES, 10, 0, NO, -1, -1}, RingActivationFailed, "other_app_front"},
+        {"app in front, no front window readable", {YES, YES, 10, 0, NO, -1, -1}, RingActivationUnverified, "front_window_unknown"},
+        {"window closed after the pick", {YES, NO, 10, 0, NO, -1, -1}, RingActivationUnverified, "window_closed"},
+        // The real report: Chrome in front, frontWindow 0, tab window closed.
+        {"Chrome tab, window closed", {YES, NO, 14944, 0, YES, -1, -1}, RingActivationUnverified, "window_closed"},
+        {"Chrome tab active in front window, CG front unknown", {YES, YES, 14944, 0, YES, 1, 1}, RingActivationSucceeded, ""},
+        {"Chrome tab active, CG lists another Chrome window first", {YES, YES, 14944, 7, YES, 1, 1}, RingActivationSucceeded, ""},
+        {"Chrome tab not active", {YES, YES, 14944, 14944, YES, 1, 0}, RingActivationFailed, "chrome_tab_not_active"},
+        {"Chrome other window in front", {YES, YES, 14944, 7, YES, 0, 1}, RingActivationFailed, "chrome_other_window_front"},
+        {"Chrome without Apple Events, CG agrees", {YES, YES, 14944, 14944, YES, -1, -1}, RingActivationSucceeded, ""},
+        {"Chrome without Apple Events, no front window", {YES, YES, 14944, 0, YES, -1, -1}, RingActivationUnverified, "front_window_unknown"},
+        {"Chrome tab, other app in front", {NO, YES, 14944, 0, YES, 0, 1}, RingActivationFailed, "other_app_front"},
+    };
+    int failures = 0, count = (int)(sizeof cases / sizeof cases[0]);
+    for (int i = 0; i < count; i++) {
+        NSString *reason = nil;
+        RingActivationOutcome outcome = ringActivationOutcome(cases[i].state, &reason);
+        if (outcome != cases[i].outcome || ![(reason ?: @"") isEqualToString:@(cases[i].reason)]) {
+            printf("FAIL activation: %s (got %ld %s)\n", cases[i].name, (long)outcome, reason.UTF8String ?: "");
+            failures++;
+        }
+    }
+    printf("%d of %d activation checks passed\n", count - failures, count);
+    return failures ? 1 : 0;
+}
+
+// Live: picks the first card whose title or tab contains text through the
+// same path as a gesture, then prints the activation check 0.6 s later.
+static int activateCardForCheck(NSString *text) {
+    g_windowActivationQueue = dispatch_queue_create("touchpad.ring.window-activation", DISPATCH_QUEUE_SERIAL);
+    RingEntry *target = nil;
+    for (RingEntry *entry in collectOpenWindows()) {
+        if ([entry.windowTitle localizedCaseInsensitiveContainsString:text] ||
+            [entry.tabTitle localizedCaseInsensitiveContainsString:text]) { target = entry; break; }
+    }
+    if (!target) { printf("no card matches %s\n", text.UTF8String); return 1; }
+    NSMutableArray<NSString *> *attempts = [NSMutableArray array];
+    BOOL raised = tryRaisingWindowForEntry(target, atomic_load(&g_gestureGeneration), attempts);
+    usleep(600000);
+    RingActivationOutcome outcome;
+    NSDictionary *details = activationReport(target, attempts, &outcome);
+    NSData *json = [NSJSONSerialization dataWithJSONObject:details options:NSJSONWritingSortedKeys error:nil];
+    const char *names[] = {"succeeded", "activation_failed", "activation_unverified"};
+    printf("raised %d, outcome %s\n%s\n", raised, names[outcome], [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
+    return outcome == RingActivationFailed ? 1 : 0;
+}
+
 int main(int argc,const char *argv[]) {
     @autoreleasepool {
         NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
@@ -912,6 +966,7 @@ int main(int argc,const char *argv[]) {
         };
         // Snapshot tests run without a Dock icon or any system access.
         if (argument(@"--test-windows")) return testWindowSnapshots(argument(@"--test-windows"));
+        if ([args containsObject:@"--test-activation"]) return testActivationOutcomes();
         if (argument(@"--replay-windows") && [args containsObject:@"--write-expected"]) {
             // After an intended change of the scan or a hand-edited snapshot.
             return writeExpectedCards(argument(@"--replay-windows"));
@@ -927,6 +982,7 @@ int main(int argc,const char *argv[]) {
             g_assumeWindowTitlesForDiagnostics = [args containsObject:@"--assume-titles"];
             return recordWindowSnapshot(argument(@"--record-windows"),argument(@"--apps"),[args containsObject:@"--titles-from-ax"]);
         }
+        if (argument(@"--activate-card")) return activateCardForCheck(argument(@"--activate-card"));
         if ([args containsObject:@"--dump-windows"]) {
             // Live card list as the switcher would build it (needs Accessibility).
             printf("AX trusted: %d\n", AXIsProcessTrusted());

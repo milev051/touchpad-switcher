@@ -30,7 +30,7 @@ run-python:
 list-apps: $(TARGET)
 	./$(TARGET) --list-apps
 
-RING_MODULES = ring_media.m ring_favicons.m ring_update.m ring_zoom.m ring_test_recording.m ring_window_events.m ring_settings.m ring_spaces.m ring_windows.m ring_window_source.m ring_accessibility_notice.m
+RING_MODULES = ring_media.m ring_favicons.m ring_update.m ring_zoom.m ring_test_recording.m ring_window_events.m ring_settings.m ring_spaces.m ring_windows.m ring_window_source.m ring_accessibility_notice.m ring_activation_check.m
 RING_HEADERS = $(RING_MODULES:.m=.h) ring_shared.h
 RING_SOURCES = touchpad_ring_test.m $(RING_MODULES)
 
@@ -72,10 +72,12 @@ dist: $(RING_SOURCES) $(RING_HEADERS)
 	ditto -c -k --keepParent "$(RING_APP)" "dist/Touchpad Switcher.zip"
 	@echo "Spremno za slanje: dist/Touchpad Switcher.zip"
 
-# Window scan over the recorded snapshots in tests/fixtures (no system access).
+# Window scan over the recorded snapshots in tests/fixtures and the
+# activation check over hand-made states (no system access).
 # Record a new one: /tmp/touchpad-layout-preview --record-windows tests/fixtures/NAME.json [--apps bundle.id,...] [--titles-from-ax]
 test: /tmp/touchpad-layout-preview
 	/tmp/touchpad-layout-preview --test-windows tests/fixtures
+	/tmp/touchpad-layout-preview --test-activation
 
 clean:
 	rm -f $(TARGET)

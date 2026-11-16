@@ -1,4 +1,7 @@
 # Stanje
+_2026-11-16, podčet 28152691 (lažni activation_failed)_
+- Provera aktivacije: `activation_failed` samo kad je zaista drugi prozor/aplikacija ispred; zatvoren prozor ili nečitljiv prednji prozor daje `activation_unverified` sa razlogom. Chrome tab proveren AppleScript-om. Test u `make test` (13 slučajeva). Instalirano.
+- Uspeh aktivacije uživo nije proveren (ekran zaključan); proveriti `--activate-card` i `--verify-settings` kad je ekran otključan i Chrome ima prozor.
 _2026-11-16, podčet 96a36d63 (testovi i upozorenja)_
 - `make test`: 4 snimka u tests/fixtures/, 8 provera (sa i bez Accessibility). Snimanje: `--record-windows` (README, Dijagnostika).
 - Upozorenje za Accessibility pri startu (jednom dnevno) i `activation_failed` u events.jsonl. Instalirano i pokrenuto.
