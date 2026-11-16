@@ -1,0 +1,540 @@
+{
+  "expected" : [
+    "Finder\t15219\tDownloads\tDownloads",
+    "Terminal\t15212\tmilev051 — -zsh — 198×56\t~ — -zsh",
+    "Terminal\t15212\tmilev051 — -zsh — 198×56\t~ — -zsh",
+    "TextEdit\t15197\tUntitled\t"
+  ],
+  "expectedWithoutAccessibility" : [
+    "Finder\t15219\tDownloads\t",
+    "Terminal\t15212\tmilev051 — -zsh — 198×56\t",
+    "TextEdit\t15197\tUntitled\t"
+  ],
+  "note" : "finder-terminal-tabs.json with the Finder setting \"tabs as one card\".",
+  "settings" : {
+    "finderTabsOneCard" : true,
+    "oneCardPerApp" : 0
+  },
+  "snapshot" : {
+    "accessibility" : 1,
+    "activeSpaces" : [
+      3
+    ],
+    "apps" : [
+      {
+        "bundleID" : "com.apple.finder",
+        "hidden" : false,
+        "name" : "Finder",
+        "pid" : 26588
+      },
+      {
+        "bundleID" : "com.apple.Terminal",
+        "hidden" : false,
+        "name" : "Terminal",
+        "pid" : 40343
+      },
+      {
+        "bundleID" : "com.apple.TextEdit",
+        "hidden" : false,
+        "name" : "TextEdit",
+        "pid" : 49507
+      }
+    ],
+    "ax" : {
+      "26588" : [
+        {
+          "bounds" : [
+            0,
+            31,
+            1440,
+            869
+          ],
+          "id" : 15219,
+          "minimized" : false,
+          "subrole" : "AXStandardWindow",
+          "tabControls" : [
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : false,
+              "subrole" : "AXSegment",
+              "title" : "icon view"
+            },
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : false,
+              "subrole" : "AXSegment",
+              "title" : "list view"
+            },
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : true,
+              "subrole" : "AXSegment",
+              "title" : "column view"
+            },
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : false,
+              "subrole" : "AXSegment",
+              "title" : "gallery view"
+            },
+            {
+              "inTabGroup" : true,
+              "role" : "AXRadioButton",
+              "selected" : false,
+              "subrole" : "AXTabButton",
+              "title" : "Documents"
+            },
+            {
+              "inTabGroup" : true,
+              "role" : "AXRadioButton",
+              "selected" : true,
+              "subrole" : "AXTabButton",
+              "title" : "Downloads"
+            }
+          ],
+          "title" : "Downloads"
+        },
+        {
+          "bounds" : [
+            0,
+            0,
+            1440,
+            900
+          ],
+          "id" : 0,
+          "minimized" : false,
+          "tabControls" : [
+
+          ]
+        }
+      ],
+      "40343" : [
+        {
+          "bounds" : [
+            17,
+            31,
+            1406,
+            869
+          ],
+          "id" : 15212,
+          "minimized" : false,
+          "subrole" : "AXStandardWindow",
+          "tabControls" : [
+            {
+              "inTabGroup" : true,
+              "role" : "AXRadioButton",
+              "selected" : false,
+              "subrole" : "AXTabButton",
+              "title" : "~ — -zsh"
+            },
+            {
+              "inTabGroup" : true,
+              "role" : "AXRadioButton",
+              "selected" : true,
+              "subrole" : "AXTabButton",
+              "title" : "~ — -zsh"
+            }
+          ],
+          "title" : "milev051 — -zsh — 198×56"
+        }
+      ],
+      "49507" : [
+        {
+          "bounds" : [
+            141,
+            65,
+            586,
+            488
+          ],
+          "id" : 15197,
+          "minimized" : true,
+          "subrole" : "AXDialog",
+          "tabControls" : [
+
+          ],
+          "title" : "Untitled"
+        }
+      ]
+    },
+    "canReadSpaces" : true,
+    "chromeAXWindows" : {
+
+    },
+    "chromeTabs" : {
+
+    },
+    "finderPaths" : {
+      "15208" : "~/Documents",
+      "15219" : "~/Downloads"
+    },
+    "spaces" : {
+      "8858" : 3,
+      "15197" : 3,
+      "15212" : 3,
+      "15219" : 3
+    },
+    "windowInfos" : [
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 869,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 31
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 15210,
+        "kCGWindowOwnerName" : "Terminal",
+        "kCGWindowOwnerPID" : 40343,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 869,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 31
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 15208,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 500,
+          "Width" : 500,
+          "X" : 0,
+          "Y" : 400
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 15196,
+        "kCGWindowOwnerName" : "TextEdit",
+        "kCGWindowOwnerPID" : 49507,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 15192,
+        "kCGWindowOwnerName" : "TextEdit",
+        "kCGWindowOwnerPID" : 49507,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 15191,
+        "kCGWindowOwnerName" : "TextEdit",
+        "kCGWindowOwnerPID" : 49507,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 15189,
+        "kCGWindowOwnerName" : "TextEdit",
+        "kCGWindowOwnerPID" : 49507,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14923,
+        "kCGWindowOwnerName" : "Terminal",
+        "kCGWindowOwnerPID" : 40343,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 500,
+          "Width" : 500,
+          "X" : 0,
+          "Y" : 400
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14927,
+        "kCGWindowOwnerName" : "Terminal",
+        "kCGWindowOwnerPID" : 40343,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14926,
+        "kCGWindowOwnerName" : "Terminal",
+        "kCGWindowOwnerPID" : 40343,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14925,
+        "kCGWindowOwnerName" : "Terminal",
+        "kCGWindowOwnerPID" : 40343,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14924,
+        "kCGWindowOwnerName" : "Terminal",
+        "kCGWindowOwnerPID" : 40343,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 488,
+          "Width" : 586,
+          "X" : 141,
+          "Y" : 65
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowName" : "Untitled",
+        "kCGWindowNumber" : 15197,
+        "kCGWindowOwnerName" : "TextEdit",
+        "kCGWindowOwnerPID" : 49507,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 17,
+          "Width" : 207,
+          "X" : 439,
+          "Y" : 369
+        },
+        "kCGWindowLayer" : 103,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 8858,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 64,
+          "Width" : 64,
+          "X" : 0,
+          "Y" : 400
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 8853,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 8852,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 8851,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 8850,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 8849,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 0,
+        "kCGWindowBounds" : {
+          "Height" : 800,
+          "Width" : 816,
+          "X" : 312,
+          "Y" : 65
+        },
+        "kCGWindowLayer" : 3,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 10433,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 869,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 31
+        },
+        "kCGWindowIsOnscreen" : true,
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowName" : "Downloads",
+        "kCGWindowNumber" : 15219,
+        "kCGWindowOwnerName" : "Finder",
+        "kCGWindowOwnerPID" : 26588,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 869,
+          "Width" : 1406,
+          "X" : 17,
+          "Y" : 31
+        },
+        "kCGWindowIsOnscreen" : true,
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowName" : "milev051 — -zsh — 198×56",
+        "kCGWindowNumber" : 15212,
+        "kCGWindowOwnerName" : "Terminal",
+        "kCGWindowOwnerPID" : 40343,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 15190,
+        "kCGWindowOwnerName" : "TextEdit",
+        "kCGWindowOwnerPID" : 49507,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      }
+    ]
+  }
+}

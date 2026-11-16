@@ -1,0 +1,777 @@
+{
+  "expected" : [
+    "Zoom\t13386\tZoom Meeting\t",
+    "Zoom\t14527\tZoom Meeting\t"
+  ],
+  "expectedWithoutAccessibility" : [
+    "Zoom\t13386\tZoom Meeting\t",
+    "Zoom\t14527\tZoom Meeting\t"
+  ],
+  "settings" : {
+    "finderTabsOneCard" : false,
+    "oneCardPerApp" : 0
+  },
+  "snapshot" : {
+    "accessibility" : 1,
+    "activeSpaces" : [
+      3
+    ],
+    "apps" : [
+      {
+        "bundleID" : "us.zoom.xos",
+        "hidden" : false,
+        "name" : "Zoom",
+        "pid" : 28055
+      },
+      {
+        "bundleID" : "us.zoom.xos",
+        "hidden" : false,
+        "name" : "Zoom",
+        "pid" : 69860
+      }
+    ],
+    "ax" : {
+      "28055" : [
+        {
+          "bounds" : [
+            930,
+            127,
+            59,
+            21
+          ],
+          "id" : 14693,
+          "minimized" : false,
+          "subrole" : "AXUnknown",
+          "tabControls" : [
+
+          ],
+          "title" : ""
+        },
+        {
+          "bounds" : [
+            312,
+            761,
+            619,
+            64
+          ],
+          "id" : 14548,
+          "minimized" : false,
+          "subrole" : "AXUnknown",
+          "tabControls" : [
+
+          ],
+          "title" : "zoom audio interpreter toolbar window"
+        },
+        {
+          "bounds" : [
+            0,
+            31,
+            1440,
+            869
+          ],
+          "id" : 14527,
+          "minimized" : false,
+          "subrole" : "AXStandardWindow",
+          "tabControls" : [
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : true,
+              "subrole" : "",
+              "title" : "Noise removal (default), 1 of 2"
+            },
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : false,
+              "subrole" : "",
+              "title" : "Original sound for musicians, 2 of 2"
+            }
+          ],
+          "title" : "Zoom Meeting"
+        }
+      ],
+      "69860" : [
+        {
+          "bounds" : [
+            312,
+            761,
+            619,
+            64
+          ],
+          "id" : 13398,
+          "minimized" : false,
+          "subrole" : "AXUnknown",
+          "tabControls" : [
+
+          ],
+          "title" : "zoom audio interpreter toolbar window"
+        },
+        {
+          "bounds" : [
+            0,
+            31,
+            1440,
+            869
+          ],
+          "id" : 13386,
+          "minimized" : false,
+          "subrole" : "AXStandardWindow",
+          "tabControls" : [
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : false,
+              "subrole" : "",
+              "title" : "Noise removal (default), 1 of 3"
+            },
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : false,
+              "subrole" : "",
+              "title" : "Personalized audio isolation, 2 of 3"
+            },
+            {
+              "inTabGroup" : false,
+              "role" : "AXRadioButton",
+              "selected" : true,
+              "subrole" : "",
+              "title" : "Original sound for musicians, 3 of 3"
+            }
+          ],
+          "title" : "Zoom Meeting"
+        }
+      ]
+    },
+    "canReadSpaces" : true,
+    "chromeAXWindows" : {
+
+    },
+    "chromeTabs" : {
+
+    },
+    "finderPaths" : {
+
+    },
+    "spaces" : {
+      "13366" : 3,
+      "13368" : 3,
+      "13373" : 3,
+      "13384" : 3,
+      "13386" : 3,
+      "13398" : 3,
+      "13432" : 3,
+      "14429" : 3,
+      "14435" : 3,
+      "14453" : 3,
+      "14527" : 3,
+      "14536" : 3,
+      "14548" : 3,
+      "14693" : 3
+    },
+    "windowInfos" : [
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 21,
+          "Width" : 105,
+          "X" : 1057,
+          "Y" : 67
+        },
+        "kCGWindowLayer" : 103,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14536,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 641,
+          "Width" : 1029,
+          "X" : 0,
+          "Y" : 259
+        },
+        "kCGWindowLayer" : 3,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14533,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 0,
+          "Width" : 0,
+          "X" : 0,
+          "Y" : 900
+        },
+        "kCGWindowLayer" : 1000,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14532,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 0,
+          "Width" : 0,
+          "X" : 0,
+          "Y" : 900
+        },
+        "kCGWindowLayer" : 101,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14531,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 0,
+          "Width" : 0,
+          "X" : 0,
+          "Y" : 900
+        },
+        "kCGWindowLayer" : 101,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14530,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 139,
+          "Width" : 244,
+          "X" : 1158,
+          "Y" : 50
+        },
+        "kCGWindowLayer" : 26,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14528,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 869,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 31
+        },
+        "kCGWindowIsOnscreen" : true,
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowName" : "Zoom Meeting",
+        "kCGWindowNumber" : 14527,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 0,
+        "kCGWindowBounds" : {
+          "Height" : 900,
+          "Width" : 450,
+          "X" : 990,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 29,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14453,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 424,
+          "Width" : 400,
+          "X" : 520,
+          "Y" : 238
+        },
+        "kCGWindowLayer" : 3,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14435,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14434,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14433,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 600,
+          "Width" : 880,
+          "X" : 280,
+          "Y" : 99
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14426,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 641,
+          "Width" : 1029,
+          "X" : 0,
+          "Y" : 259
+        },
+        "kCGWindowLayer" : 3,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13394,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 0,
+          "Width" : 0,
+          "X" : 0,
+          "Y" : 900
+        },
+        "kCGWindowLayer" : 1000,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13393,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 0,
+          "Width" : 0,
+          "X" : 0,
+          "Y" : 900
+        },
+        "kCGWindowLayer" : 101,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13390,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 139,
+          "Width" : 244,
+          "X" : 1158,
+          "Y" : 50
+        },
+        "kCGWindowLayer" : 26,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13387,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 869,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 31
+        },
+        "kCGWindowIsOnscreen" : true,
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowName" : "Zoom Meeting",
+        "kCGWindowNumber" : 13386,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 0.10000000149011612,
+        "kCGWindowBounds" : {
+          "Height" : 20,
+          "Width" : 103,
+          "X" : 742,
+          "Y" : 499
+        },
+        "kCGWindowLayer" : 103,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13373,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 600,
+          "Width" : 880,
+          "X" : 280,
+          "Y" : 99
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13362,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 82,
+          "Width" : 285,
+          "X" : 937,
+          "Y" : 332
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13432,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 0,
+          "Width" : 0,
+          "X" : 0,
+          "Y" : 900
+        },
+        "kCGWindowLayer" : 101,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13389,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 710,
+          "Width" : 1314,
+          "X" : 62,
+          "Y" : 95
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14429,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 0,
+        "kCGWindowBounds" : {
+          "Height" : 900,
+          "Width" : 450,
+          "X" : 990,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 29,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13384,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 336,
+          "Width" : 400,
+          "X" : 520,
+          "Y" : 282
+        },
+        "kCGWindowLayer" : 3,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13368,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 500,
+          "Width" : 500,
+          "X" : 0,
+          "Y" : 400
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13367,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 64,
+          "Width" : 619,
+          "X" : 312,
+          "Y" : 761
+        },
+        "kCGWindowIsOnscreen" : true,
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowName" : "zoom audio interpreter toolbar window",
+        "kCGWindowNumber" : 14548,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 660,
+          "Width" : 960,
+          "X" : 240,
+          "Y" : 84
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13366,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13361,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13360,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13359,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14432,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 13358,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14431,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 500,
+          "Width" : 500,
+          "X" : 0,
+          "Y" : 400
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14436,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 260,
+          "Width" : 560,
+          "X" : 440,
+          "Y" : 190
+        },
+        "kCGWindowLayer" : 8,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14430,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 21,
+          "Width" : 59,
+          "X" : 930,
+          "Y" : 127
+        },
+        "kCGWindowIsOnscreen" : true,
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14693,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 28055,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 64,
+          "Width" : 619,
+          "X" : 312,
+          "Y" : 761
+        },
+        "kCGWindowIsOnscreen" : true,
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowName" : "zoom audio interpreter toolbar window",
+        "kCGWindowNumber" : 13398,
+        "kCGWindowOwnerName" : "Zoom",
+        "kCGWindowOwnerPID" : 69860,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      }
+    ]
+  }
+}

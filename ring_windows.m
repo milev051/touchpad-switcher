@@ -4,13 +4,10 @@
 //   2. per app: Chrome tabs from AppleScript, or AX windows and tabs
 //   3. CG fallback for every window AX did not cover, through the filters
 //   4. merging records of one window, then the card settings and sorting
+// Every read of the system goes through a RingWindowSource (live or a
+// recorded snapshot), so tests can replay the scan.
 #import "ring_windows.h"
-#import "ring_spaces.h"
 #include <float.h>
-
-// Exact window-server ID of an AX window (used by AltTab and yabai). Bounds
-// cannot identify windows when Stage Manager shrinks them into its strip.
-extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identifier);
 
 BOOL g_assumeWindowTitlesForDiagnostics = NO;
 BOOL g_ignoreAccessibilityForDiagnostics = NO;
@@ -19,28 +16,6 @@ static NSString *const kChromeBundleID = @"com.google.Chrome";
 static NSString *const kFinderBundleID = @"com.apple.finder";
 
 #pragma mark - AX and CG helpers
-
-static BOOL axWindowBounds(AXUIElementRef window, CGRect *boundsOut) {
-    CFTypeRef positionValue = NULL, sizeValue = NULL;
-    CGPoint position = CGPointZero;
-    CGSize size = CGSizeZero;
-    BOOL hasPosition = AXUIElementCopyAttributeValue(window, kAXPositionAttribute, &positionValue) == kAXErrorSuccess &&
-        positionValue && AXValueGetTypeID() == CFGetTypeID(positionValue) &&
-        AXValueGetValue((AXValueRef)positionValue, kAXValueCGPointType, &position);
-    BOOL hasSize = AXUIElementCopyAttributeValue(window, kAXSizeAttribute, &sizeValue) == kAXErrorSuccess &&
-        sizeValue && AXValueGetTypeID() == CFGetTypeID(sizeValue) &&
-        AXValueGetValue((AXValueRef)sizeValue, kAXValueCGSizeType, &size);
-    if (positionValue) CFRelease(positionValue);
-    if (sizeValue) CFRelease(sizeValue);
-    if (hasPosition && hasSize && boundsOut) *boundsOut = CGRectMake(position.x, position.y, size.width, size.height);
-    return hasPosition && hasSize;
-}
-
-static CGWindowID axWindowID(AXUIElementRef window) {
-    CGWindowID windowID = kCGNullWindowID;
-    if (!window || _AXUIElementGetWindow(window, &windowID) != kAXErrorSuccess) return kCGNullWindowID;
-    return windowID;
-}
 
 // Window titles are shortened differently by the app and by the window server
 // ("runs..." against "run…."), so a shared beginning also counts as a match.
@@ -134,58 +109,6 @@ static CGWindowID matchingTabCGWindowID(pid_t pid, CGRect bounds, NSString *tabT
     return bestID;
 }
 
-// Finder window id -> folder shown in it ("~/..."), so Finder cards can be
-// named and sorted by folder.
-static NSDictionary<NSNumber *, NSString *> *fetchFinderPaths(void) {
-    static NSAppleScript *s_finderScript = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        NSString *src = @"tell application \"Finder\"\n"
-                         "  set out to \"\"\n"
-                         "  repeat with i from 1 to count of windows\n"
-                         "    try\n"
-                         "      set wid to id of window i\n"
-                         "      set u to URL of target of window i\n"
-                         "      set out to out & wid & \"|\" & u & linefeed\n"
-                         "    end try\n"
-                         "  end repeat\n"
-                         "  return out\n"
-                         "end tell";
-        s_finderScript = [[NSAppleScript alloc] initWithSource:src];
-        [s_finderScript compileAndReturnError:nil];
-    });
-    if (!s_finderScript) return @{};
-    NSDictionary *error = nil;
-    NSAppleEventDescriptor *desc = nil;
-    @synchronized (s_finderScript) {
-        desc = [s_finderScript executeAndReturnError:&error];
-    }
-    if (error || !desc.stringValue) return @{};
-    NSMutableDictionary<NSNumber *, NSString *> *map = [NSMutableDictionary dictionary];
-    NSString *raw = desc.stringValue;
-    NSString *homeDir = NSHomeDirectory();
-    for (NSString *line in [raw componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-        NSArray<NSString *> *parts = [line componentsSeparatedByString:@"|"];
-        if (parts.count == 2) {
-            unsigned int wid = (unsigned int)parts[0].integerValue;
-            NSString *urlStr = [parts[1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-            NSURL *url = [NSURL URLWithString:urlStr];
-            if (url.path.length > 0) {
-                NSString *path = url.path;
-                if ([path hasPrefix:homeDir]) {
-                    path = [@"~" stringByAppendingString:[path substringFromIndex:homeDir.length]];
-                }
-                // Strip trailing slash if present (except root)
-                if (path.length > 1 && [path hasSuffix:@"/"]) {
-                    path = [path substringToIndex:path.length - 1];
-                }
-                map[@(wid)] = path;
-            }
-        }
-    }
-    return map;
-}
-
 static CGRect cgWindowBounds(NSDictionary *boundsDict) {
     return CGRectMake([boundsDict[@"X"] doubleValue], [boundsDict[@"Y"] doubleValue],
                       [boundsDict[@"Width"] doubleValue], [boundsDict[@"Height"] doubleValue]);
@@ -203,6 +126,7 @@ static NSImage *appIcon(NSRunningApplication *app) {
 
 // Everything one scan learns, shared by the steps below.
 @interface RingWindowScan : NSObject
+@property(nonatomic, strong) id<RingWindowSource> source;
 @property(nonatomic, strong) NSDictionary<NSNumber *, NSRunningApplication *> *appsByPID;
 @property(nonatomic, strong) NSDictionary<NSNumber *, NSString *> *finderPaths;
 // The complete CG list, front to back.
@@ -235,22 +159,8 @@ static NSImage *appIcon(NSRunningApplication *app) {
 
 #pragma mark - 1. Apps and the CG list
 
-static NSDictionary<NSNumber *, NSRunningApplication *> *switchableAppsByPID(void) {
-    NSMutableDictionary<NSNumber *, NSRunningApplication *> *appsByPID = [NSMutableDictionary dictionary];
-    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
-        // Our own settings window makes this app regular while it is open; it
-        // is never a card, and raising it from the activation queue crashed
-        // AppKit (window ordering is main-thread only).
-        if (app.activationPolicy == NSApplicationActivationPolicyRegular && !app.isTerminated &&
-            app.processIdentifier != getpid() &&
-            ![app.bundleIdentifier isEqualToString:@"com.milev.touchpad-layout-preview"]) {
-            appsByPID[@(app.processIdentifier)] = app;
-        }
-    }
-    return appsByPID;
-}
-
-static NSDictionary<NSNumber *, NSString *> *finderPathsIfRunning(NSDictionary<NSNumber *, NSRunningApplication *> *appsByPID) {
+static NSDictionary<NSNumber *, NSString *> *finderPathsIfRunning(id<RingWindowSource> source,
+                                                                 NSDictionary<NSNumber *, NSRunningApplication *> *appsByPID) {
     BOOL finderRunning = NO;
     for (NSRunningApplication *a in appsByPID.allValues) {
         if ([a.bundleIdentifier isEqualToString:kFinderBundleID]) {
@@ -258,29 +168,7 @@ static NSDictionary<NSNumber *, NSString *> *finderPathsIfRunning(NSDictionary<N
             break;
         }
     }
-    return finderRunning ? fetchFinderPaths() : @{};
-}
-
-// Diagnostics: give untitled CG windows a placeholder title, as if the app
-// had Screen Recording permission.
-static NSArray<NSDictionary *> *windowInfosWithAssumedTitles(NSArray<NSDictionary *> *windowInfos) {
-    NSMutableArray<NSDictionary *> *titled = [NSMutableArray arrayWithCapacity:windowInfos.count];
-    for (NSDictionary *info in windowInfos) {
-        NSString *name = info[(id)kCGWindowName];
-        if ([name isKindOfClass:[NSString class]] && name.length) { [titled addObject:info]; continue; }
-        NSMutableDictionary *copy = [info mutableCopy];
-        copy[(id)kCGWindowName] = [NSString stringWithFormat:@"window %@", info[(id)kCGWindowNumber]];
-        [titled addObject:copy];
-    }
-    return titled;
-}
-
-static NSArray<NSDictionary *> *currentWindowInfos(void) {
-    CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
-                                                     kCGNullWindowID);
-    NSArray<NSDictionary *> *windowInfos = windows ? CFBridgingRelease(windows) : @[];
-    if (g_assumeWindowTitlesForDiagnostics) windowInfos = windowInfosWithAssumedTitles(windowInfos);
-    return windowInfos;
+    return finderRunning ? source.finderPaths : @{};
 }
 
 static NSDictionary<NSNumber *, NSString *> *cgTitlesByWindowID(NSArray<NSDictionary *> *windowInfos) {
@@ -316,11 +204,12 @@ static NSSet<NSNumber *> *onScreenWindowIDs(NSArray<NSDictionary *> *windowInfos
     return ids;
 }
 
-static RingWindowScan *startWindowScan(void) {
+static RingWindowScan *startWindowScan(id<RingWindowSource> source) {
     RingWindowScan *scan = [RingWindowScan new];
-    scan.appsByPID = switchableAppsByPID();
-    scan.finderPaths = finderPathsIfRunning(scan.appsByPID);
-    scan.windowInfos = currentWindowInfos();
+    scan.source = source;
+    scan.appsByPID = source.switchableAppsByPID;
+    scan.finderPaths = finderPathsIfRunning(source, scan.appsByPID);
+    scan.windowInfos = source.windowInfos;
     scan.cgTitlesByWindowID = cgTitlesByWindowID(scan.windowInfos);
     scan.pidsWithTitledWindow = pidsWithTitledWindow(scan.windowInfos);
     scan.onScreenWindowIDs = onScreenWindowIDs(scan.windowInfos);
@@ -343,31 +232,6 @@ static void markAppWindowsHandled(RingWindowScan *scan, pid_t pid) {
             if (windowID) [scan.handledTabWindowIDs addObject:windowID];
         }
     }
-}
-
-// Chrome's AX window title holds the active tab title, and the AX window
-// knows its exact ID. Needs Accessibility; without it the list stays empty
-// and matching falls back to CG data.
-static NSArray<NSDictionary *> *chromeAXWindowTitles(pid_t pid) {
-    NSMutableArray<NSDictionary *> *chromeAXWindows = [NSMutableArray array];
-    AXUIElementRef chromeElement = AXUIElementCreateApplication(pid);
-    if (chromeElement) {
-        AXUIElementSetMessagingTimeout(chromeElement, 0.3f);
-        CFTypeRef axWindowsValue = NULL;
-        if (AXUIElementCopyAttributeValue(chromeElement, kAXWindowsAttribute, &axWindowsValue) == kAXErrorSuccess &&
-            axWindowsValue && CFGetTypeID(axWindowsValue) == CFArrayGetTypeID()) {
-            for (id axWindow in (__bridge NSArray *)axWindowsValue) {
-                CGWindowID axID = axWindowID((__bridge AXUIElementRef)axWindow);
-                NSString *axTitle = axStringAttribute((__bridge AXUIElementRef)axWindow, kAXTitleAttribute);
-                if (axID != kCGNullWindowID && axTitle.length) {
-                    [chromeAXWindows addObject:@{@"id": @(axID), @"title": axTitle}];
-                }
-            }
-        }
-        if (axWindowsValue) CFRelease(axWindowsValue);
-        CFRelease(chromeElement);
-    }
-    return chromeAXWindows;
 }
 
 static RingEntry *chromeTabEntry(NSRunningApplication *app, NSDictionary *tabInfo, NSString *windowTitle,
@@ -398,7 +262,7 @@ static void addChromeTabEntries(RingWindowScan *scan, NSRunningApplication *app,
     // title/bounds match cannot append a duplicate card.
     markAppWindowsHandled(scan, app.processIdentifier);
     NSMutableDictionary<NSNumber *, NSNumber *> *chromeWindowIDs = [NSMutableDictionary dictionary];
-    NSArray<NSDictionary *> *chromeAXWindows = chromeAXWindowTitles(app.processIdentifier);
+    NSArray<NSDictionary *> *chromeAXWindows = [scan.source chromeAXWindowsForPID:app.processIdentifier];
     for (NSDictionary *tabInfo in chromeTabs) {
         CGRect bounds = NSRectToCGRect([tabInfo[@"bounds"] rectValue]);
         NSString *windowTitle = tabInfo[@"windowTitle"] ?: @"";
@@ -444,7 +308,7 @@ static BOOL handledChromeApp(RingWindowScan *scan, NSRunningApplication *app,
                              NSMutableSet<NSNumber *> *matchedWindowIDs) {
     // No normal-layer surface: Chrome runs without a browser window.
     if (!appHasNormalLayerWindow(scan, app.processIdentifier)) return YES;
-    NSArray<NSDictionary *> *chromeTabs = fetchChromeTabRows(app.processIdentifier);
+    NSArray<NSDictionary *> *chromeTabs = [scan.source chromeTabRowsForPID:app.processIdentifier];
     if (chromeTabs && chromeTabs.count == 0) {
         [scan.pidsWithoutOpenWindows addObject:@(app.processIdentifier)];
         return YES;
@@ -475,7 +339,7 @@ static void applyFinderPath(RingWindowScan *scan, RingEntry *entry, CGWindowID f
     }
 }
 
-static void addAXWindowEntry(RingWindowScan *scan, NSRunningApplication *app, AXUIElementRef axWindow,
+static void addAXWindowEntry(RingWindowScan *scan, NSRunningApplication *app, id axWindow,
                              NSString *windowTitle, CGWindowID windowID, CGRect bounds, BOOL isFinder) {
     // Keep CGWindowList as the authority for window existence.
     // AX-only/stale windows are recovered by the CG fallback.
@@ -485,7 +349,7 @@ static void addAXWindowEntry(RingWindowScan *scan, NSRunningApplication *app, AX
     entry.windowTitle = windowTitle.length > 0 ? windowTitle : (app.localizedName ?: @"Untitled");
     entry.tabTitle = @"";
     entry.isTab = NO;
-    entry.accessibilityWindowObject = CFBridgingRelease(CFRetain(axWindow));
+    entry.accessibilityWindowObject = axWindow;
     entry.icon = appIcon(app);
     entry.windowID = windowID;
     entry.windowBounds = bounds;
@@ -496,7 +360,7 @@ static void addAXWindowEntry(RingWindowScan *scan, NSRunningApplication *app, AX
 // One card per AX tab button. A tab that is not on screen may have its own
 // CG window (Finder and Terminal keep one per tab); otherwise it shares the
 // window's id.
-static void addAXTabEntries(RingWindowScan *scan, NSRunningApplication *app, AXUIElementRef axWindow,
+static void addAXTabEntries(RingWindowScan *scan, NSRunningApplication *app, id axWindow,
                             NSArray<NSDictionary *> *tabs, NSString *windowTitle, CGWindowID windowID,
                             CGRect bounds, BOOL isFinder, NSMutableSet<NSNumber *> *matchedWindowIDs) {
     BOOL anySelected = NO;
@@ -513,7 +377,7 @@ static void addAXTabEntries(RingWindowScan *scan, NSRunningApplication *app, AXU
         entry.isTab = YES;
         entry.isSelectedTab = anySelected ? [tab[@"selected"] boolValue] : (tabIndex == 0);
         entry.tabIndex = tabIndex;
-        entry.accessibilityWindowObject = CFBridgingRelease(CFRetain(axWindow));
+        entry.accessibilityWindowObject = axWindow;
         entry.accessibilityTabObject = tab[@"element"];
         entry.icon = appIcon(app);
 
@@ -537,10 +401,9 @@ static void addAXTabEntries(RingWindowScan *scan, NSRunningApplication *app, AXU
 }
 
 // Cards for one AX user window: one per tab, or one for the window.
-static void addAXUserWindow(RingWindowScan *scan, NSRunningApplication *app, AXUIElementRef axWindow,
+static void addAXUserWindow(RingWindowScan *scan, NSRunningApplication *app, id<RingAXWindow> axWindow,
                             BOOL isFinder, NSMutableSet<NSNumber *> *matchedWindowIDs) {
-    NSMutableArray<NSDictionary *> *tabs = [NSMutableArray array];
-    collectTabButtons(axWindow, tabs, 0);
+    NSArray<NSDictionary *> *tabs = axWindow.tabs;
     if (tabs.count && [app.bundleIdentifier isEqualToString:kChromeBundleID]) {
         // Chrome can publish extra compositor/Surface records through
         // CGWindowList. Once AX has supplied this browser window's tabs, do
@@ -548,10 +411,10 @@ static void addAXUserWindow(RingWindowScan *scan, NSRunningApplication *app, AXU
         markAppWindowsHandled(scan, app.processIdentifier);
     }
     CGRect bounds = CGRectZero;
-    axWindowBounds(axWindow, &bounds);
+    [axWindow getBounds:&bounds];
     if (isTooSmallForCard(bounds.size.width, bounds.size.height)) return;
-    NSString *windowTitle = axStringAttribute(axWindow, kAXTitleAttribute) ?: @"";
-    CGWindowID windowID = axWindowID(axWindow);
+    NSString *windowTitle = axWindow.title ?: @"";
+    CGWindowID windowID = axWindow.windowID;
     if (windowID == kCGNullWindowID || [matchedWindowIDs containsObject:@(windowID)]) {
         windowID = matchingCGWindowID(app.processIdentifier, bounds, windowTitle,
                                       scan.windowInfos, matchedWindowIDs);
@@ -561,41 +424,41 @@ static void addAXUserWindow(RingWindowScan *scan, NSRunningApplication *app, AXU
         [scan.handledTabWindowIDs addObject:@(windowID)];
     }
     if (!tabs.count) {
-        addAXWindowEntry(scan, app, axWindow, windowTitle, windowID, bounds, isFinder);
+        addAXWindowEntry(scan, app, axWindow.element, windowTitle, windowID, bounds, isFinder);
     } else {
-        addAXTabEntries(scan, app, axWindow, tabs, windowTitle, windowID, bounds, isFinder, matchedWindowIDs);
+        addAXTabEntries(scan, app, axWindow.element, tabs, windowTitle, windowID, bounds, isFinder, matchedWindowIDs);
     }
+}
+
+// Finder's desktop: no window-server id, no subrole and no title.
+static BOOL isFinderDesktop(id<RingAXWindow> axWindow, CGWindowID listedID) {
+    return listedID == kCGNullWindowID && !axWindow.subrole.length && !axWindow.title.length;
 }
 
 static void addAXEntriesForApp(RingWindowScan *scan, NSRunningApplication *app,
                                NSMutableSet<NSNumber *> *matchedWindowIDs) {
     BOOL isFinder = [app.bundleIdentifier isEqualToString:kFinderBundleID];
-    AXUIElementRef appElement = AXUIElementCreateApplication(app.processIdentifier);
-    if (!appElement) return;
-    CFTypeRef windowsValue = NULL;
-    if (AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute, &windowsValue) == kAXErrorSuccess &&
-        windowsValue && CFGetTypeID(windowsValue) == CFArrayGetTypeID()) {
-        CFArrayRef axWindows = (CFArrayRef)windowsValue;
-        BOOL hasUserWindow = NO;
-        BOOL everyAXWindowHasID = YES;
-        for (CFIndex wi = 0; wi < CFArrayGetCount(axWindows); wi++) {
-            AXUIElementRef axWindow = (AXUIElementRef)CFArrayGetValueAtIndex(axWindows, wi);
-            CGWindowID listedID = axWindowID(axWindow);
-            if (listedID != kCGNullWindowID) [scan.axListedWindowIDs addObject:@(listedID)];
-            else everyAXWindowHasID = NO;
-            if (isPanelSubrole(axStringAttribute(axWindow, kAXSubroleAttribute))) {
-                // Keep the CG fallback from adding the panel back.
-                if (listedID != kCGNullWindowID) [scan.handledTabWindowIDs addObject:@(listedID)];
-                continue;
-            }
-            hasUserWindow = YES;
-            addAXUserWindow(scan, app, axWindow, isFinder, matchedWindowIDs);
+    NSArray<id<RingAXWindow>> *axWindows = [scan.source axWindowsForPID:app.processIdentifier];
+    if (!axWindows) return;
+    BOOL hasUserWindow = NO;
+    BOOL everyAXWindowHasID = YES;
+    for (id<RingAXWindow> axWindow in axWindows) {
+        CGWindowID listedID = axWindow.windowID;
+        if (listedID != kCGNullWindowID) [scan.axListedWindowIDs addObject:@(listedID)];
+        else everyAXWindowHasID = NO;
+        if (isPanelSubrole(axWindow.subrole)) {
+            // Keep the CG fallback from adding the panel back.
+            if (listedID != kCGNullWindowID) [scan.handledTabWindowIDs addObject:@(listedID)];
+            continue;
         }
-        if (!hasUserWindow) [scan.pidsWithoutOpenWindows addObject:@(app.processIdentifier)];
-        if (everyAXWindowHasID) [scan.pidsWithCompleteAXList addObject:@(app.processIdentifier)];
+        hasUserWindow = YES;
+        // The desktop is a window to AX; it would take the id of a hidden
+        // Finder window (an inactive tab) and become a card named "Finder".
+        if (isFinder && isFinderDesktop(axWindow, listedID)) continue;
+        addAXUserWindow(scan, app, axWindow, isFinder, matchedWindowIDs);
     }
-    if (windowsValue) CFRelease(windowsValue);
-    CFRelease(appElement);
+    if (!hasUserWindow) [scan.pidsWithoutOpenWindows addObject:@(app.processIdentifier)];
+    if (everyAXWindowHasID) [scan.pidsWithCompleteAXList addObject:@(app.processIdentifier)];
 }
 
 static void addEntriesFromApps(RingWindowScan *scan) {
@@ -604,15 +467,14 @@ static void addEntriesFromApps(RingWindowScan *scan) {
         NSMutableSet<NSNumber *> *matchedWindowIDs = [NSMutableSet set];
         if ([app.bundleIdentifier isEqualToString:kChromeBundleID] &&
             handledChromeApp(scan, app, matchedWindowIDs)) continue;
-        if (g_ignoreAccessibilityForDiagnostics) continue;
         addAXEntriesForApp(scan, app, matchedWindowIDs);
     }
 }
 
-static void assignSpaceIDs(NSArray<RingEntry *> *entries) {
-    for (RingEntry *entry in entries) {
+static void assignSpaceIDs(RingWindowScan *scan) {
+    for (RingEntry *entry in scan.entries) {
         if (entry.windowID != kCGNullWindowID && entry.spaceID == 0) {
-            entry.spaceID = spaceIDForWindow(entry.windowID);
+            entry.spaceID = [scan.source spaceIDForWindow:entry.windowID];
         }
     }
 }
@@ -662,11 +524,11 @@ static BOOL isUntitledSurfaceInsideWindow(RingWindowScan *scan, NSNumber *pid, N
 // cannot be raised. Windows on another desktop stay: AX does not list them.
 static BOOL isOrderedOutOnCurrentSpace(RingWindowScan *scan, NSRunningApplication *app, NSNumber *pid,
                                        NSNumber *winNum, BOOL onScreen, uint64_t candidateSpaceID) {
-    if (onScreen || app.hidden || !copySpacesForWindows() || ![scan.pidsWithCompleteAXList containsObject:pid] ||
+    if (onScreen || app.hidden || !scan.source.canReadSpaces || ![scan.pidsWithCompleteAXList containsObject:pid] ||
         [scan.axListedWindowIDs containsObject:winNum]) {
         return NO;
     }
-    if (!scan.activeSpaces) scan.activeSpaces = activeSpaceIDs();
+    if (!scan.activeSpaces) scan.activeSpaces = scan.source.activeSpaceIDs;
     return candidateSpaceID == 0 || [scan.activeSpaces containsObject:@(candidateSpaceID)];
 }
 
@@ -743,7 +605,7 @@ static void addCGFallbackEntries(RingWindowScan *scan) {
         if (!title.length && isUntitledSurfaceInsideWindow(scan, pid, winNum, windowBounds)) continue;
 
         BOOL onScreen = [info[(id)kCGWindowIsOnscreen] boolValue];
-        uint64_t candidateSpaceID = spaceIDForWindow([info[(id)kCGWindowNumber] unsignedIntValue]);
+        uint64_t candidateSpaceID = [scan.source spaceIDForWindow:[info[(id)kCGWindowNumber] unsignedIntValue]];
         if (isOrderedOutOnCurrentSpace(scan, app, pid, winNum, onScreen, candidateSpaceID)) continue;
         if (isTwinOfListedWindow(scan, pid, windowBounds, title, onScreen, candidateSpaceID)) continue;
         [scan.entries addObject:cgWindowEntry(scan, app, info, title, windowBounds, candidateSpaceID)];
@@ -954,9 +816,13 @@ static void sortEntriesByAppAndTitle(NSMutableArray<RingEntry *> *entries) {
 #pragma mark - collectOpenWindows
 
 NSArray<RingEntry *> *collectOpenWindows(void) {
-    RingWindowScan *scan = startWindowScan();
+    return collectOpenWindowsFrom(RingLiveWindowSource());
+}
+
+NSArray<RingEntry *> *collectOpenWindowsFrom(id<RingWindowSource> source) {
+    RingWindowScan *scan = startWindowScan(source);
     addEntriesFromApps(scan);
-    assignSpaceIDs(scan.entries);
+    assignSpaceIDs(scan);
     addCGFallbackEntries(scan);
 
     NSMutableArray<RingEntry *> *entries = [reconcileChromeEntries(scan.entries, nil) mutableCopy];

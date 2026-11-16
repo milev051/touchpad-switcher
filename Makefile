@@ -11,7 +11,7 @@ RING_APP = Touchpad Switcher.app
 RING_APP_EXECUTABLE = $(RING_APP)/Contents/MacOS/touchpad_ring_test
 RING_APP_IDENTIFIER = com.milev.touchpad-switcher
 
-.PHONY: all build run run-python list-apps ring-test install-ring update dist clean
+.PHONY: all build run run-python list-apps ring-test install-ring update dist clean test
 
 all: build
 
@@ -30,7 +30,7 @@ run-python:
 list-apps: $(TARGET)
 	./$(TARGET) --list-apps
 
-RING_MODULES = ring_media.m ring_favicons.m ring_update.m ring_zoom.m ring_test_recording.m ring_window_events.m ring_settings.m ring_spaces.m ring_windows.m
+RING_MODULES = ring_media.m ring_favicons.m ring_update.m ring_zoom.m ring_test_recording.m ring_window_events.m ring_settings.m ring_spaces.m ring_windows.m ring_window_source.m ring_accessibility_notice.m
 RING_HEADERS = $(RING_MODULES:.m=.h) ring_shared.h
 RING_SOURCES = touchpad_ring_test.m $(RING_MODULES)
 
@@ -71,6 +71,11 @@ dist: $(RING_SOURCES) $(RING_HEADERS)
 	@rm -f "dist/Touchpad Switcher.zip"
 	ditto -c -k --keepParent "$(RING_APP)" "dist/Touchpad Switcher.zip"
 	@echo "Spremno za slanje: dist/Touchpad Switcher.zip"
+
+# Window scan over the recorded snapshots in tests/fixtures (no system access).
+# Record a new one: /tmp/touchpad-layout-preview --record-windows tests/fixtures/NAME.json [--apps bundle.id,...] [--titles-from-ax]
+test: /tmp/touchpad-layout-preview
+	/tmp/touchpad-layout-preview --test-windows tests/fixtures
 
 clean:
 	rm -f $(TARGET)

@@ -2,10 +2,13 @@
 // touchpad_ring_test.m. Window presence comes from CGWindowList; Chrome tabs
 // from AppleScript; other tabs and exact window ids from Accessibility.
 #import "ring_shared.h"
+#import "ring_window_source.h"
 
 // Builds the cards for every open window and tab, sorted by app and title.
 // Applies the Finder tabs and "Tabs as one app" settings.
 NSArray<RingEntry *> *collectOpenWindows(void);
+// The same scan over any source; tests pass a recorded snapshot.
+NSArray<RingEntry *> *collectOpenWindowsFrom(id<RingWindowSource> source);
 
 // Diagnostics only (layout preview --dump-windows). Without Screen Recording
 // CG hides window titles, which changes which untitled-surface rules apply;
@@ -19,7 +22,6 @@ extern BOOL g_ignoreAccessibilityForDiagnostics;
 // Defined in touchpad_ring_test.m.
 NSString *axStringAttribute(AXUIElementRef element, CFStringRef attribute);
 NSString *visibleTabTitle(NSString *title);
-void collectTabButtons(AXUIElementRef parent, NSMutableArray<NSDictionary *> *tabs, int depth);
 // Chrome tab rows of one process from AppleScript. nil: Chrome did not answer;
 // empty: Chrome has no open windows.
 NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid);

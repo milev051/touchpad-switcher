@@ -791,15 +791,142 @@ static void verifySystemGestureGate(NSString *renderPath) {
     printf("Sistemski gestovi: konflikt blokira dodir i miš, stari izbor se odbacuje, odlaganje ne otključava, promena podešavanja otključava meni.\n");
 }
 
+#pragma mark - Window scan snapshots (make test)
+
+// One line per card: app, window id, window title, tab title.
+static NSArray<NSString *> *windowCardLines(NSArray<RingEntry *> *entries) {
+    NSMutableArray<NSString *> *lines=[NSMutableArray array];
+    for (RingEntry *entry in entries) {
+        [lines addObject:[NSString stringWithFormat:@"%@\t%u\t%@\t%@", entry.application.localizedName ?: @"",
+            entry.windowID, entry.windowTitle ?: @"", entry.tabTitle ?: @""]];
+    }
+    return [lines sortedArrayUsingSelector:@selector(compare:)];
+}
+
+static NSArray<NSString *> *replayWindowSnapshot(NSDictionary *fixture, BOOL accessibility) {
+    NSDictionary *settings=fixture[@"settings"];
+    bool savedFinderTabs=atomic_load(&g_settingFinderTabsOneCard);
+    int savedGrouping=atomic_load(&g_settingCardGrouping);
+    atomic_store(&g_settingFinderTabsOneCard,[settings[@"finderTabsOneCard"] boolValue]);
+    atomic_store(&g_settingCardGrouping,[settings[@"oneCardPerApp"] boolValue] ? CardGroupingApps : CardGroupingWindows);
+    NSArray<NSString *> *lines=windowCardLines(collectOpenWindowsFrom(RingSnapshotWindowSource(fixture[@"snapshot"],accessibility)));
+    atomic_store(&g_settingFinderTabsOneCard,savedFinderTabs);
+    atomic_store(&g_settingCardGrouping,savedGrouping);
+    return lines;
+}
+
+static NSDictionary *readJSONFile(NSString *path) {
+    NSData *data=[NSData dataWithContentsOfFile:path];
+    id json=data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    return [json isKindOfClass:NSDictionary.class] ? json : nil;
+}
+
+static int saveFixtureWithExpectedCards(NSMutableDictionary *fixture, NSString *path) {
+    if ([fixture[@"snapshot"][@"accessibility"] boolValue]) fixture[@"expected"]=replayWindowSnapshot(fixture,YES);
+    fixture[@"expectedWithoutAccessibility"]=replayWindowSnapshot(fixture,NO);
+    NSError *error=nil;
+    NSData *data=[NSJSONSerialization dataWithJSONObject:fixture
+        options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys|NSJSONWritingWithoutEscapingSlashes error:&error];
+    if (!data || ![data writeToFile:path atomically:YES]) {
+        fprintf(stderr,"Could not write %s: %s\n",path.UTF8String,error.localizedDescription.UTF8String ?: "");
+        return 1;
+    }
+    for (NSString *line in fixture[@"expected"] ?: fixture[@"expectedWithoutAccessibility"]) printf("%s\n",line.UTF8String);
+    return 0;
+}
+
+static int writeExpectedCards(NSString *path) {
+    NSMutableDictionary *fixture=[readJSONFile(path) mutableCopy];
+    return fixture ? saveFixtureWithExpectedCards(fixture,path) : 1;
+}
+
+// Records the live system (optionally only some apps) with the cards the
+// scan builds from the recording, with and without Accessibility.
+static int recordWindowSnapshot(NSString *path, NSString *bundleList, BOOL titlesFromAX) {
+    NSSet *bundleIDs=bundleList.length ? [NSSet setWithArray:[bundleList componentsSeparatedByString:@","]] : nil;
+    NSMutableDictionary *fixture=[NSMutableDictionary dictionary];
+    NSMutableDictionary *snapshot=[RingRecordWindowSnapshot(RingLiveWindowSource(),bundleIDs) mutableCopy];
+    if (titlesFromAX) {
+        // This tool has no Screen Recording, so CG hides titles. The installed
+        // app has it: give each CG window the title AX knows for it.
+        NSMutableDictionary<NSNumber *,NSString *> *axTitles=[NSMutableDictionary dictionary];
+        for (NSArray *windows in [snapshot[@"ax"] allValues])
+            for (NSDictionary *window in windows) if ([window[@"title"] length]) axTitles[window[@"id"]]=window[@"title"];
+        NSMutableArray *infos=[NSMutableArray array];
+        for (NSDictionary *info in snapshot[@"windowInfos"]) {
+            NSString *title=axTitles[info[(id)kCGWindowNumber]];
+            if (!title || [info[(id)kCGWindowName] length]) { [infos addObject:info]; continue; }
+            NSMutableDictionary *copy=[info mutableCopy];
+            copy[(id)kCGWindowName]=title;
+            [infos addObject:copy];
+        }
+        snapshot[@"windowInfos"]=infos;
+    }
+    fixture[@"snapshot"]=snapshot;
+    fixture[@"settings"]=@{@"finderTabsOneCard":@(atomic_load(&g_settingFinderTabsOneCard)),
+                           @"oneCardPerApp":@(atomic_load(&g_settingCardGrouping)==CardGroupingApps)};
+    return saveFixtureWithExpectedCards(fixture,path);
+}
+
+static BOOL compareCardLines(NSString *name, NSArray<NSString *> *expected, NSArray<NSString *> *actual) {
+    NSArray<NSString *> *sortedExpected=[expected sortedArrayUsingSelector:@selector(compare:)];
+    if ([sortedExpected isEqualToArray:actual]) {
+        printf("ok   %s (%lu cards)\n",name.UTF8String,(unsigned long)actual.count);
+        return YES;
+    }
+    printf("FAIL %s\n",name.UTF8String);
+    for (NSString *line in sortedExpected) if (![actual containsObject:line]) printf("  - %s\n",line.UTF8String);
+    for (NSString *line in actual) if (![sortedExpected containsObject:line]) printf("  + %s\n",line.UTF8String);
+    return NO;
+}
+
+// Every tests/fixtures/*.json: the cards built from its snapshot must match.
+static int testWindowSnapshots(NSString *folder) {
+    NSArray<NSString *> *files=[[NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil]
+        sortedArrayUsingSelector:@selector(compare:)];
+    int checks=0, failures=0;
+    for (NSString *file in files) {
+        if (![file.pathExtension isEqualToString:@"json"]) continue;
+        NSDictionary *fixture=readJSONFile([folder stringByAppendingPathComponent:file]);
+        if (!fixture[@"snapshot"]) { printf("FAIL %s: not a snapshot\n",file.UTF8String); failures++; continue; }
+        if (fixture[@"expected"]) {
+            checks++;
+            if (!compareCardLines(file,fixture[@"expected"],replayWindowSnapshot(fixture,YES))) failures++;
+        }
+        if (fixture[@"expectedWithoutAccessibility"]) {
+            checks++;
+            NSString *name=[file stringByAppendingString:@" without Accessibility"];
+            if (!compareCardLines(name,fixture[@"expectedWithoutAccessibility"],replayWindowSnapshot(fixture,NO))) failures++;
+        }
+    }
+    printf("%d of %d window snapshot checks passed\n",checks-failures,checks);
+    return failures || !checks ? 1 : 0;
+}
+
 int main(int argc,const char *argv[]) {
     @autoreleasepool {
-        [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
         NSString *(^argument)(NSString *)=^NSString *(NSString *flag) {
             NSUInteger i=[args indexOfObject:flag];
             return i!=NSNotFound && i+1<args.count ? args[i+1] : nil;
         };
+        // Snapshot tests run without a Dock icon or any system access.
+        if (argument(@"--test-windows")) return testWindowSnapshots(argument(@"--test-windows"));
+        if (argument(@"--replay-windows") && [args containsObject:@"--write-expected"]) {
+            // After an intended change of the scan or a hand-edited snapshot.
+            return writeExpectedCards(argument(@"--replay-windows"));
+        }
+        if (argument(@"--replay-windows")) {
+            NSDictionary *fixture=readJSONFile(argument(@"--replay-windows"));
+            for (NSString *line in replayWindowSnapshot(fixture,![args containsObject:@"--no-ax"])) printf("%s\n",line.UTF8String);
+            return fixture ? 0 : 1;
+        }
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        if (argument(@"--record-windows")) {
+            g_assumeWindowTitlesForDiagnostics = [args containsObject:@"--assume-titles"];
+            return recordWindowSnapshot(argument(@"--record-windows"),argument(@"--apps"),[args containsObject:@"--titles-from-ax"]);
+        }
         if ([args containsObject:@"--dump-windows"]) {
             // Live card list as the switcher would build it (needs Accessibility).
             printf("AX trusted: %d\n", AXIsProcessTrusted());
@@ -809,6 +936,31 @@ int main(int argc,const char *argv[]) {
                 printf("%s\t%u\t%s\t%s\n", entry.application.localizedName.UTF8String ?: "",
                        entry.windowID, entry.windowTitle.UTF8String ?: "", entry.tabTitle.UTF8String ?: "");
             }
+            return 0;
+        }
+        if ([args containsObject:@"--verify-accessibility-notice"]) {
+            NSTimeInterval now=2000000000;
+            assert(accessibilityNoticeDue(NO,now,0));               // never shown
+            assert(!accessibilityNoticeDue(NO,now,now-3600));       // shown an hour ago
+            assert(accessibilityNoticeDue(NO,now,now-25*3600));     // shown yesterday
+            assert(!accessibilityNoticeDue(YES,now,0));             // permission granted
+            NSRunningApplication *front=NSWorkspace.sharedWorkspace.frontmostApplication;
+            showAccessibilityNotice();
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+            NSPanel *window=accessibilityNoticeWindow();
+            assert(window.isVisible && !window.isKeyWindow);
+            NSMutableArray<NSView *> *views=[NSMutableArray arrayWithObject:window.contentView];
+            NSMutableArray<NSString *> *buttons=[NSMutableArray array];
+            while(views.count) {
+                NSView *view=views.lastObject; [views removeLastObject];
+                if([view isKindOfClass:NSButton.class]) [buttons addObject:((NSButton *)view).title];
+                [views addObjectsFromArray:view.subviews];
+            }
+            assert([buttons containsObject:@"Open Settings"] && [buttons containsObject:@"Later"]);
+            // The app in front keeps focus while the notice is up.
+            assert(!front || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==front.processIdentifier);
+            [window orderOut:nil];
+            printf("Accessibility notice: once a day without permission, Open Settings and Later, focus stays with the front app.\n");
             return 0;
         }
         if ([args containsObject:@"--verify-system-gestures"] || [args containsObject:@"--preview-system-gestures"]) {

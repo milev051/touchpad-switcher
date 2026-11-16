@@ -1,4 +1,8 @@
 # Stanje
+_2026-11-16, podčet 96a36d63 (testovi i upozorenja)_
+- `make test`: 4 snimka u tests/fixtures/, 8 provera (sa i bez Accessibility). Snimanje: `--record-windows` (README, Dijagnostika).
+- Upozorenje za Accessibility pri startu (jednom dnevno) i `activation_failed` u events.jsonl. Instalirano i pokrenuto.
+- Otvoreno: prozor na drugom Space-u nije pokriven testom; sumnja da AX ne vidi prozore na drugom Space-u, pa aplikacija čiji su svi prozori tamo ostaje bez kartice (proveriti kad postoji drugi Space). Posle uključivanja Accessibility treba ponovo pokrenuti aplikaciju.
 _2026-11-16, podčet 12788f89 (organizacija koda)_
 - Prikupljanje prozora je u ring_windows.m (collectOpenWindows razbijen po koracima, svaki filter CG rezerve je zasebna funkcija), a Space funkcije u ring_spaces.m. Ponašanje je isto: dump izlazi su identični pre i posle izmene, --verify i --verify-settings prolaze. Instalirano i pokrenuto.
 - Sledeći korak: testovi, pa nove funkcije. Kandidati za dalje izdvajanje: Chrome AppleScript, aktivacija prozora i crtanje kartica.

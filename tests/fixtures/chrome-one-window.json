@@ -1,0 +1,245 @@
+{
+  "expected" : [
+    "Google Chrome\t14944\tLive translation\tTab"
+  ],
+  "expectedWithoutAccessibility" : [
+    "Google Chrome\t14944\tLive translation\tTab"
+  ],
+  "settings" : {
+    "finderTabsOneCard" : false,
+    "oneCardPerApp" : 0
+  },
+  "snapshot" : {
+    "accessibility" : 1,
+    "activeSpaces" : [
+      3
+    ],
+    "apps" : [
+      {
+        "bundleID" : "com.google.Chrome",
+        "hidden" : false,
+        "name" : "Google Chrome",
+        "pid" : 77574
+      }
+    ],
+    "ax" : {
+      "77574" : [
+        {
+          "bounds" : [
+            0,
+            31,
+            1440,
+            869
+          ],
+          "id" : 14944,
+          "minimized" : false,
+          "subrole" : "AXStandardWindow",
+          "tabControls" : [
+
+          ],
+          "title" : "Live translation - Microphone recording - Google Chrome"
+        }
+      ]
+    },
+    "canReadSpaces" : true,
+    "chromeAXWindows" : {
+      "77574" : [
+        {
+          "id" : 14944,
+          "title" : "Live translation - Microphone recording - Google Chrome"
+        }
+      ]
+    },
+    "chromeTabs" : {
+      "77574" : [
+        {
+          "activeIndex" : 1,
+          "bounds" : [
+            0,
+            31,
+            1440,
+            869
+          ],
+          "tabID" : "1952455794",
+          "tabIndex" : 1,
+          "title" : "Tab",
+          "URL" : "https://example.com/",
+          "windowID" : "1952455793",
+          "windowIndex" : 1,
+          "windowTitle" : "Live translation"
+        }
+      ]
+    },
+    "finderPaths" : {
+
+    },
+    "spaces" : {
+      "6991" : 3,
+      "14944" : 3,
+      "14955" : 3
+    },
+    "windowInfos" : [
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 89,
+          "Width" : 962,
+          "X" : 207,
+          "Y" : 16
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14955,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 1,
+          "Width" : 1,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14946,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 869,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 31
+        },
+        "kCGWindowIsOnscreen" : true,
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14944,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 21,
+          "Width" : 128,
+          "X" : 1086,
+          "Y" : 249
+        },
+        "kCGWindowLayer" : 103,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 6991,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 6982,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 6981,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 6980,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 30,
+          "Width" : 1440,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 6979,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 1,
+          "Width" : 1,
+          "X" : 0,
+          "Y" : 0
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 14945,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      },
+      {
+        "kCGWindowAlpha" : 1,
+        "kCGWindowBounds" : {
+          "Height" : 64,
+          "Width" : 64,
+          "X" : 0,
+          "Y" : 400
+        },
+        "kCGWindowLayer" : 0,
+        "kCGWindowMemoryUsage" : 2432,
+        "kCGWindowNumber" : 7192,
+        "kCGWindowOwnerName" : "Google Chrome",
+        "kCGWindowOwnerPID" : 77574,
+        "kCGWindowSharingState" : 0,
+        "kCGWindowStoreType" : 1
+      }
+    ]
+  }
+}

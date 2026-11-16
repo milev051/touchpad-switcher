@@ -17,6 +17,7 @@
 #import "ring_test_recording.h"
 #import "ring_spaces.h"
 #import "ring_windows.h"
+#import "ring_accessibility_notice.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <math.h>
 #include <float.h>
@@ -2482,14 +2483,15 @@ static BOOL focusWindowExactly(pid_t pid, CGWindowID windowID) {
     return YES;
 }
 
-static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
+// Returns NO when the pick was skipped; attempts lists what was tried.
+static BOOL tryRaisingWindowForEntry(RingEntry *entry, uint64_t generation, NSMutableArray<NSString *> *attempts) {
     if (generation != atomic_load(&g_gestureGeneration)) {
         diagnosticEvent(@"activation_skipped",@{@"requestedGeneration":@(generation),@"reason":@"new_gesture",@"entry":diagnosticEntry(entry)});
-        return;
+        return NO;
     }
     if (!entry.application || entry.application.isTerminated) {
         diagnosticEvent(@"activation_skipped",@{@"reason":@"app_missing",@"entry":diagnosticEntry(entry)});
-        return;
+        return NO;
     }
     diagnosticEvent(@"activation_start",@{@"entry":diagnosticEntry(entry)});
     pid_t pid = entry.application.processIdentifier;
@@ -2500,12 +2502,14 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
     // previous desktop back. Chrome's tab is selected only once we are there.
     if (windowIsOnAnotherSpace(entry.windowID, entry.spaceID)) {
         BOOL switched = focusWindowExactly(pid, entry.windowID);
+        [attempts addObject:switched ? @"space_focus" : @"space_focus_failed"];
         diagnosticEvent(@"space_focus", @{@"success":@(switched), @"space":@(entry.spaceID),
             @"entry":diagnosticEntry(entry)});
         if (switched) {
             if (generation == atomic_load(&g_gestureGeneration) && entry.isTab && entry.chromeWindowID.length) {
                 BOOL tabSwitched = setChromeActiveTabWithIndex(pid, entry.chromeWindowID, entry.chromeTabID,
                                                                 entry.tabIndex + 1);
+                [attempts addObject:tabSwitched ? @"chrome_tab" : @"chrome_tab_failed"];
                 diagnosticEvent(@"chrome_activation", @{@"success":@(tabSwitched), @"entry":diagnosticEntry(entry)});
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), g_windowActivationQueue, ^{
                     if (generation != atomic_load(&g_gestureGeneration) || atomic_load(&g_gestureActive)) return;
@@ -2515,7 +2519,7 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
                         @"matches":@(actual && [actual isEqualToString:entry.chromeTabID])});
                 });
             }
-            return;
+            return YES;
         }
     }
 
@@ -2525,9 +2529,10 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
         entry.chromeWindowID.length) {
         BOOL switched = setChromeActiveTabWithIndex(entry.application.processIdentifier, entry.chromeWindowID, entry.chromeTabID,
                                                     entry.tabIndex + 1);
+        [attempts addObject:switched ? @"chrome_tab" : @"chrome_tab_failed"];
         diagnosticEvent(@"chrome_activation",@{@"success":@(switched),@"entry":diagnosticEntry(entry)});
         if (switched) {
-            focusWindowExactly(pid, entry.windowID);
+            [attempts addObject:focusWindowExactly(pid, entry.windowID) ? @"focus_exact" : @"focus_exact_failed"];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),g_windowActivationQueue, ^{
                 if (generation!=atomic_load(&g_gestureGeneration) || atomic_load(&g_gestureActive)) {
                     diagnosticEvent(@"chrome_verify_skipped",@{@"reason":@"new_gesture",@"requestedGeneration":@(generation)});
@@ -2538,7 +2543,7 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
                     @"window":entry.chromeWindowID,@"readable":@(actual!=nil),
                     @"matches":@(actual && [actual isEqualToString:entry.chromeTabID])});
             });
-            return;
+            return YES;
         }
         NSLog(@"[Chrome tabs] could not activate window %@ tab %@ index %lu",
               entry.chromeWindowID, entry.chromeTabID, (unsigned long)(entry.tabIndex + 1));
@@ -2546,13 +2551,14 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
 
     // The exact window, even in another Space or full screen. The AX raise
     // below still runs when Accessibility is allowed, for apps that need it.
-    focusWindowExactly(pid, entry.windowID);
+    [attempts addObject:focusWindowExactly(pid, entry.windowID) ? @"focus_exact" : @"focus_exact_failed"];
 
     AXUIElementRef bestWindow = NULL;
     if (entry.accessibilityWindowObject) {
         bestWindow = (AXUIElementRef)CFRetain((__bridge AXUIElementRef)entry.accessibilityWindowObject);
         AXUIElementSetMessagingTimeout(bestWindow, 0.25f);
         AXError raiseErr = AXUIElementPerformAction(bestWindow, kAXRaiseAction);
+        [attempts addObject:raiseErr == kAXErrorSuccess ? @"ax_raise" : [NSString stringWithFormat:@"ax_raise_error_%d", raiseErr]];
         if (raiseErr != kAXErrorSuccess && raiseErr != kAXErrorActionUnsupported) {
             CFRelease(bestWindow);
             bestWindow = NULL;
@@ -2560,7 +2566,7 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
     }
 
     if (!bestWindow) {
-        if (generation != atomic_load(&g_gestureGeneration)) return;
+        if (generation != atomic_load(&g_gestureGeneration)) return NO;
         AXUIElementRef appElement = AXUIElementCreateApplication(entry.application.processIdentifier);
         if (appElement) {
             AXUIElementSetMessagingTimeout(appElement, 0.3f);
@@ -2610,7 +2616,10 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
             CFRelease(appElement);
             if (bestWindow) {
                 AXUIElementSetMessagingTimeout(bestWindow, 0.25f);
-                AXUIElementPerformAction(bestWindow, kAXRaiseAction);
+                AXError matchErr = AXUIElementPerformAction(bestWindow, kAXRaiseAction);
+                [attempts addObject:matchErr == kAXErrorSuccess ? @"ax_raise_matched" : [NSString stringWithFormat:@"ax_raise_matched_error_%d", matchErr]];
+            } else {
+                [attempts addObject:error == kAXErrorSuccess ? @"ax_no_matching_window" : [NSString stringWithFormat:@"ax_windows_error_%d", error]];
             }
         }
     }
@@ -2621,14 +2630,16 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
             // identity with a title lookup if pressing it fails.
             AXUIElementRef cachedTab = (__bridge AXUIElementRef)entry.accessibilityTabObject;
             AXUIElementSetMessagingTimeout(cachedTab, 0.2f);
-            AXUIElementPerformAction(cachedTab, kAXPressAction);
+            AXError pressErr = AXUIElementPerformAction(cachedTab, kAXPressAction);
+            [attempts addObject:pressErr == kAXErrorSuccess ? @"ax_tab_press" : [NSString stringWithFormat:@"ax_tab_press_error_%d", pressErr]];
         } else if (bestWindow && entry.tabTitle.length) {
             // If Apple Events are denied, AppleScript rows still fall back to an
             // exact AX title match in the mapped Chrome window.
             AXUIElementRef tab = findTabButton(bestWindow, entry.tabAXTitle ?: entry.tabTitle, 0);
             if (tab) {
                 AXUIElementSetMessagingTimeout(tab, 0.2f);
-                AXUIElementPerformAction(tab, kAXPressAction);
+                AXError pressErr = AXUIElementPerformAction(tab, kAXPressAction);
+                [attempts addObject:pressErr == kAXErrorSuccess ? @"ax_tab_by_title" : [NSString stringWithFormat:@"ax_tab_by_title_error_%d", pressErr]];
                 CFRelease(tab);
             }
         }
@@ -2636,6 +2647,48 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
     if (bestWindow) {
         CFRelease(bestWindow);
     }
+    return YES;
+}
+
+// The front window of the front app, skipping helper surfaces.
+static CGWindowID frontWindowOfApp(pid_t pid) {
+    CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+                                                     kCGNullWindowID);
+    CGWindowID front = kCGNullWindowID;
+    for (NSDictionary *info in (__bridge NSArray *)windows) {
+        if ([info[(id)kCGWindowOwnerPID] intValue] != pid || [info[(id)kCGWindowLayer] intValue] != 0) continue;
+        NSDictionary *bounds = info[(id)kCGWindowBounds];
+        if ([bounds[@"Width"] doubleValue] < 100 || [bounds[@"Height"] doubleValue] < 60) continue;
+        front = [info[(id)kCGWindowNumber] unsignedIntValue];
+        break;
+    }
+    if (windows) CFRelease(windows);
+    return front;
+}
+
+// Only logs: a pick that did not bring its window to the front becomes an
+// activation_failed event with what was tried.
+static void checkActivation(RingEntry *entry, uint64_t generation, NSArray<NSString *> *attempts) {
+    if (entry.isShortcut || entry.isSettings || entry.windowID == kCGNullWindowID) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), g_windowActivationQueue, ^{
+        if (generation != atomic_load(&g_gestureGeneration) || atomic_load(&g_gestureActive)) return;
+        NSRunningApplication *frontApp = NSWorkspace.sharedWorkspace.frontmostApplication;
+        pid_t pid = entry.application.processIdentifier;
+        CGWindowID frontWindow = frontApp.processIdentifier == pid ? frontWindowOfApp(pid) : kCGNullWindowID;
+        if (frontWindow == entry.windowID) return;
+        CGRect b = entry.windowBounds;
+        diagnosticEvent(@"activation_failed", @{
+            @"app": entry.application.localizedName ?: @"", @"bundleID": entry.application.bundleIdentifier ?: @"",
+            @"window": @(entry.windowID), @"title": entry.windowTitle ?: @"", @"tabTitle": entry.tabTitle ?: @"",
+            @"bounds": @[@(b.origin.x), @(b.origin.y), @(b.size.width), @(b.size.height)],
+            @"space": @(entry.spaceID), @"isTab": @(entry.isTab), @"attempts": attempts,
+            @"frontApp": frontApp.bundleIdentifier ?: @"", @"frontWindow": @(frontWindow)});
+    });
+}
+
+static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
+    NSMutableArray<NSString *> *attempts = [NSMutableArray array];
+    if (tryRaisingWindowForEntry(entry, generation, attempts)) checkActivation(entry, generation, attempts);
 }
 
 typedef AXError (*WindowAttributeReader)(AXUIElementRef,CFStringRef,CFTypeRef *);
@@ -3333,73 +3386,6 @@ static NSString *youtubeVideoIDFromURL(NSString *urlString) {
         if (videoID.length >= 11) return [videoID substringToIndex:11];
     }
     return nil;
-}
-
-void collectTabButtons(AXUIElementRef parent, NSMutableArray<NSDictionary *> *tabs, int depth) {
-    if (!parent || depth > 8) return;
-    AXUIElementSetMessagingTimeout(parent, 0.080f);
-    CFTypeRef childrenValue = NULL;
-    if (AXUIElementCopyAttributeValue(parent, kAXChildrenAttribute, &childrenValue) != kAXErrorSuccess ||
-        !childrenValue || CFGetTypeID(childrenValue) != CFArrayGetTypeID()) {
-        if (childrenValue) CFRelease(childrenValue);
-        return;
-    }
-    CFArrayRef children = (CFArrayRef)childrenValue;
-    // Finder, Terminal and Safari tabs are radio buttons inside a tab group.
-    // Radio buttons elsewhere are settings (Zoom's audio modes), and picking
-    // one as a "tab" would press it.
-    BOOL parentIsTabGroup = [axStringAttribute(parent, kAXRoleAttribute) isEqualToString:@"AXTabGroup"];
-    for (CFIndex i = 0; i < CFArrayGetCount(children); i++) {
-        AXUIElementRef child = (AXUIElementRef)CFArrayGetValueAtIndex(children, i);
-        AXUIElementSetMessagingTimeout(child, 0.2f);
-        NSString *subrole = axStringAttribute(child, kAXSubroleAttribute);
-        NSString *role = axStringAttribute(child, kAXRoleAttribute);
-        BOOL isTabControl = [subrole isEqualToString:@"AXTabButton"] ||
-            [role isEqualToString:@"AXTabButton"] ||
-            ([role isEqualToString:@"AXRadioButton"] && parentIsTabGroup);
-        if (isTabControl) {
-            NSString *title = axStringAttribute(child, kAXTitleAttribute);
-            if (!title.length) title = axStringAttribute(child, kAXDescriptionAttribute);
-            BOOL selected = NO;
-            CFTypeRef selectedValue = NULL;
-            if (AXUIElementCopyAttributeValue(child, kAXSelectedAttribute, &selectedValue) == kAXErrorSuccess && selectedValue) {
-                if (CFGetTypeID(selectedValue) == CFBooleanGetTypeID()) {
-                    selected = CFBooleanGetValue((CFBooleanRef)selectedValue);
-                } else if (CFGetTypeID(selectedValue) == CFNumberGetTypeID()) {
-                    int num = 0;
-                    CFNumberGetValue((CFNumberRef)selectedValue, kCFNumberIntType, &num);
-                    selected = (num != 0);
-                }
-                CFRelease(selectedValue);
-            }
-            if (!selected) {
-                CFTypeRef valValue = NULL;
-                if (AXUIElementCopyAttributeValue(child, kAXValueAttribute, &valValue) == kAXErrorSuccess && valValue) {
-                    if (CFGetTypeID(valValue) == CFBooleanGetTypeID()) {
-                        selected = CFBooleanGetValue((CFBooleanRef)valValue);
-                    } else if (CFGetTypeID(valValue) == CFNumberGetTypeID()) {
-                        int num = 0;
-                        CFNumberGetValue((CFNumberRef)valValue, kCFNumberIntType, &num);
-                        selected = (num != 0);
-                    }
-                    CFRelease(valValue);
-                }
-            }
-            if (!title.length) title = @"Tab";
-            [tabs addObject:@{
-                @"title": title,
-                @"selected": @(selected),
-                @"element": CFBridgingRelease(CFRetain(child))
-            }];
-        } else {
-            // Prune web page contents and static documents where tabs never reside
-            if ([role isEqualToString:@"AXWebArea"] || [role isEqualToString:@"AXDocument"] || [role isEqualToString:@"AXTextArea"]) {
-                continue;
-            }
-            collectTabButtons(child, tabs, depth + 1);
-        }
-    }
-    CFRelease(childrenValue);
 }
 
 static AXUIElementRef findTabButton(AXUIElementRef parent, NSString *title, int depth) {
@@ -5343,6 +5329,15 @@ int main(int argc, const char *argv[]) {
         BOOL listenAccess = CGPreflightListenEventAccess();
         diagnosticEvent(@"permissions",@{@"accessibility":@(accessibilityTrusted),@"inputMonitoring":@(listenAccess),
             @"screenRecording":@(CGPreflightScreenCaptureAccess())});
+        // Without Accessibility Terminal and Finder tabs are lost; offer the
+        // setting a few seconds after start, at most once a day.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            offerAccessibilityPermission(^BOOL {
+                return atomic_load(&g_gestureActive) || atomic_load(&g_ringOverlayVisible);
+            }, ^{
+                diagnosticEvent(@"accessibility_notice",nil);
+            });
+        });
         // Run the input filter on its own loop so a slow AppKit/AX scan cannot
         // let a scroll event slip through before the selector is drawn.
         if (startScrollEventTap()) {

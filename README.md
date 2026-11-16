@@ -187,6 +187,7 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
 | `make update` | git pull, instalacija i pokretanje nove verzije |
 | `make dist` | univerzalni binarni fajl (arm64 + x86_64) u `dist/Touchpad Switcher.zip` |
 | `make layout-preview` | prozor za vizuelni pregled rasporeda kartica, bez trackpada i dozvola |
+| `make test` | pravi kartice iz snimaka u `tests/fixtures/` i poredi ih sa očekivanim (sa i bez Accessibility) |
 
 ## Dijagnostika
 
@@ -198,6 +199,19 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
 - Automatske provere rasporeda i unosa:
   `make /tmp/touchpad-layout-preview && /tmp/touchpad-layout-preview --verify`
   (takođe `--verify-input`, `--verify-logs`, `--verify-system-gestures`).
+- Kartice kakve pravi aplikacija: `/tmp/touchpad-layout-preview --dump-windows`
+  (`--no-ax` kao bez Accessibility, `--assume-titles` kao sa Screen Recording).
+- Novi test: `/tmp/touchpad-layout-preview --record-windows tests/fixtures/ime.json
+  --apps us.zoom.xos,com.apple.finder --titles-from-ax` snima prozore tih
+  aplikacija (CG lista, AX prozori i tabovi, Space-ovi, Chrome AppleScript
+  redovi) i upisuje očekivane kartice iz sadašnjeg ponašanja; proveri ih pre
+  commita. Posle namerne izmene ponašanja: `--replay-windows ime.json --write-expected`.
+  Snimak sadrži naslove prozora, pa snimaj samo potrebne aplikacije.
+- Neuspela aktivacija (izabrani prozor nije ispred posle 0,6 s) upisuje
+  `activation_failed` u `events.jsonl` sa aplikacijom, prozorom, naslovom,
+  granicama, Space-om i spiskom pokušaja.
+- Bez Accessibility dozvole aplikacija pri startu, najviše jednom dnevno,
+  nudi otvaranje System Settings (`ring_accessibility_notice.m`).
 - Test animacija bez trackpada: `defaults write com.milev.touchpad-switcher
   TestHooks -bool YES`, pa distribuirane notifikacije
   `com.milev.touchpad-switcher.test-pick` i `.test-record`
@@ -209,6 +223,10 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
 |---|---|
 | `touchpad_ring_test.m` | glavni program: čitanje dodira, gest, kružni meni, inventar prozora i Chrome tabova, sličice, prelazak na prozor (podeljen oznakama `#pragma mark`) |
 | `ring_settings.m` | čuvanje podešavanja i prozor podešavanja |
+| `ring_windows.m` | spisak prozora i tabova koji postaje kartice |
+| `ring_window_source.m` | izvor podataka za `ring_windows.m`: živi sistem ili snimak iz JSON-a (testovi) |
+| `ring_spaces.m` | Space-ovi (SkyLight) |
+| `ring_accessibility_notice.m` | prozor koji nudi Accessibility dozvolu |
 | `ring_window_events.m` | događaji prozora preko AXObserver-a i NSWorkspace-a umesto čestih provera |
 | `ring_zoom.m` | zum izabrane kartice do prozora |
 | `ring_media.m` | pravila za video u Chrome-u |
