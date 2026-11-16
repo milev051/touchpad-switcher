@@ -1574,6 +1574,20 @@ static void diagnosticEvent(NSString *event, NSDictionary *details) {
     });
 }
 
+// Kartice za dnevnik: aplikacija, prozor, naslov i ivice, da se vidi odakle je višak.
+static NSArray<NSDictionary *> *diagnosticCardList(NSArray<RingEntry *> *entries) {
+    NSMutableArray *cards=[NSMutableArray array];
+    for (RingEntry *entry in entries) {
+        if (entry.isShortcut) continue;
+        CGRect b=entry.windowBounds;
+        [cards addObject:@{@"app":entry.application.localizedName ?: @"",@"id":@(entry.windowID),
+                           @"title":entry.windowTitle ?: @"",@"tab":entry.tabTitle ?: @"",
+                           @"bounds":[NSString stringWithFormat:@"%.0f,%.0f %.0fx%.0f",b.origin.x,b.origin.y,b.size.width,b.size.height],
+                           @"space":@(entry.spaceID),@"thumb":@(entry.thumbnailData.length>0)}];
+    }
+    return cards;
+}
+
 static NSDictionary *diagnosticEntry(RingEntry *entry) {
     return @{@"app":entry.application.bundleIdentifier ?: @"", @"window":@(entry.windowID),
         @"chromeWindow":entry.chromeWindowID ?: @"", @"chromeTab":entry.chromeTabID ?: @"",
@@ -2393,7 +2407,8 @@ static void showRing(uint64_t generation) {
                               atomic_load(&g_fourFingerShortcutHeld)))
         setCommandShortcutMode(YES);
     pollCommandShortcuts(generation);
-    diagnosticEvent(@"menu_open",@{@"entries":@(g_windowEntries.count),@"cmd":@(g_commandShortcutMode)});
+    diagnosticEvent(@"menu_open",@{@"entries":@(g_windowEntries.count),@"cmd":@(g_commandShortcutMode),
+                                    @"cards":diagnosticCardList(g_windowEntries)});
     fprintf(stderr, "[ring] overlay shown at screen center; %lu entries\n", (unsigned long)g_windowEntries.count);
 
     // The cached ring is already on screen. Fresh pictures of the visible
@@ -4234,6 +4249,9 @@ static BOOL isTwinSurface(CGRect bounds, NSString *title, RingEntry *listed, uin
 // changes which untitled-surface rules apply. The dump tool sets this to see
 // the list the installed app (which has titles) would build.
 static BOOL g_assumeWindowTitlesForDiagnostics = NO;
+// --dump-windows --no-ax: the installed app often runs without Accessibility,
+// so every non-Chrome window comes from the CG fallback alone.
+static BOOL g_ignoreAccessibilityForDiagnostics = NO;
 
 static NSArray<RingEntry *> *collectOpenWindows(void) {
     NSMutableDictionary<NSNumber *, NSRunningApplication *> *appsByPID = [NSMutableDictionary dictionary];
@@ -4401,6 +4419,7 @@ static NSArray<RingEntry *> *collectOpenWindows(void) {
                 continue;
             }
         }
+        if (g_ignoreAccessibilityForDiagnostics) continue;
         AXUIElementRef appElement = AXUIElementCreateApplication(app.processIdentifier);
         if (!appElement) continue;
         CFTypeRef windowsValue = NULL;
@@ -4542,6 +4561,10 @@ static NSArray<RingEntry *> *collectOpenWindows(void) {
             CGFloat width = [bounds[@"Width"] doubleValue];
             CGFloat height = [bounds[@"Height"] doubleValue];
             if (width < 100 || height < 60) continue;
+            // A wide, short strip is a floating toolbar (Zoom's interpreter
+            // bar, 619x64), not a window to switch to. AX filters these by
+            // subrole, but the app often runs without Accessibility.
+            if (height < 100 && width >= 4 * height) continue;
         } else {
             continue;
         }
@@ -6117,6 +6140,12 @@ void scanWindowsNow(void) {
                     RingEntry *settings=settingsEntryIfVisible();
                     if (settings) entries=[entries arrayByAddingObject:settings];
                     entries=entriesWithPersistentShortcuts(entries);
+                    static NSArray *lastLoggedCards;
+                    NSArray *cards=diagnosticCardList(entries);
+                    if (![cards isEqualToArray:lastLoggedCards]) {
+                        lastLoggedCards=cards;
+                        diagnosticEvent(@"cards_changed",@{@"cards":cards});
+                    }
                     g_windowEntries = entries;
                     atomic_store(&g_windowEntryCount, (int)entries.count);
                     if (g_ringView) g_ringView.entries = entries;

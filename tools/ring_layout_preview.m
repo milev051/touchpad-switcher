@@ -804,6 +804,7 @@ int main(int argc,const char *argv[]) {
             // Live card list as the switcher would build it (needs Accessibility).
             printf("AX trusted: %d\n", AXIsProcessTrusted());
             g_assumeWindowTitlesForDiagnostics = [args containsObject:@"--assume-titles"];
+            g_ignoreAccessibilityForDiagnostics = [args containsObject:@"--no-ax"];
             for (RingEntry *entry in collectOpenWindows()) {
                 printf("%s\t%u\t%s\t%s\n", entry.application.localizedName.UTF8String ?: "",
                        entry.windowID, entry.windowTitle.UTF8String ?: "", entry.tabTitle.UTF8String ?: "");
