@@ -1,36 +1,23 @@
 # Makefile za Touchpad Switcher
-# Kompajliranje i pokretanje prototipa
+# Kompajliranje i pokretanje aplikacije
 
 CC = clang
 # macOS 14 is the oldest system with every API the ring uses.
 CFLAGS = -fobjc-arc -O2 -mmacosx-version-min=14.0
-FRAMEWORKS = -framework Cocoa -framework ScriptingBridge -framework ApplicationServices -framework ScreenCaptureKit -framework QuartzCore -framework ImageIO -F/System/Library/PrivateFrameworks -framework MultitouchSupport
-TARGET = touchpad_switcher
-SRC = touchpad_switcher.m
+FRAMEWORKS = -framework Cocoa -framework ScriptingBridge -framework ApplicationServices -framework ScreenCaptureKit -framework QuartzCore -framework ImageIO -framework CoreImage -framework CoreMedia -framework CoreVideo -F/System/Library/PrivateFrameworks -framework MultitouchSupport
 RING_APP = Touchpad Switcher.app
 RING_APP_EXECUTABLE = $(RING_APP)/Contents/MacOS/touchpad_ring_test
 RING_APP_IDENTIFIER = com.milev.touchpad-switcher
 
-.PHONY: all build run run-python list-apps ring-test install-ring update dist clean test
+.PHONY: all build run ring-test install-ring update dist clean test
 
 all: build
 
-build: $(TARGET)
+build: touchpad_ring_test
 
-$(TARGET): $(SRC)
-	$(CC) $(CFLAGS) $(FRAMEWORKS) $(SRC) -o $(TARGET)
-	@echo "Uspešno kompajliran: $(TARGET)"
+run: ring-test
 
-run: $(TARGET)
-	./$(TARGET)
-
-run-python:
-	python3 touchpad_switcher.py
-
-list-apps: $(TARGET)
-	./$(TARGET) --list-apps
-
-RING_MODULES = ring_media.m ring_favicons.m ring_update.m ring_zoom.m ring_test_recording.m ring_window_events.m ring_settings.m ring_spaces.m ring_windows.m ring_window_source.m ring_accessibility_notice.m ring_activation_check.m
+RING_MODULES = ring_favicons.m ring_update.m ring_zoom.m ring_test_recording.m ring_window_events.m ring_settings.m ring_spaces.m ring_windows.m ring_window_source.m ring_accessibility_notice.m ring_activation_check.m
 RING_HEADERS = $(RING_MODULES:.m=.h) ring_shared.h
 RING_SOURCES = touchpad_ring_test.m $(RING_MODULES)
 
@@ -51,8 +38,6 @@ install-ring: touchpad_ring_test
 	@ditto "$(RING_APP)" "/Applications/$(RING_APP)"
 	codesign --force --deep --sign - --identifier "$(RING_APP_IDENTIFIER)" \
 		-r='designated => identifier "$(RING_APP_IDENTIFIER)"' "/Applications/$(RING_APP)"
-	@# The app's Update button pulls and rebuilds from this folder.
-	@defaults write $(RING_APP_IDENTIFIER) SourceRepository "$(CURDIR)"
 	@echo "Installed /Applications/$(RING_APP)"
 
 # Pull changes from GitHub, rebuild, and start the new version (it replaces the
@@ -80,8 +65,8 @@ test: /tmp/touchpad-layout-preview
 	/tmp/touchpad-layout-preview --test-activation
 
 clean:
-	rm -f $(TARGET)
-	@echo "Obrisan binarni fajl $(TARGET)"
+	rm -f touchpad_ring_test "$(RING_APP_EXECUTABLE)"
+	@echo "Obrisan lokalni binarni fajl aplikacije"
 
 # Poseban vizuelni pregled bez trackpad gestova i sistemskih dozvola.
 .PHONY: layout-preview

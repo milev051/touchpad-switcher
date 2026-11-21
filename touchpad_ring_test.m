@@ -7,7 +7,6 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
-#import "ring_media.h"
 #import "ring_favicons.h"
 #import "ring_update.h"
 #import "ring_zoom.h"
@@ -102,7 +101,6 @@ static void refreshThumbnailsNow(pid_t onlyPID, NSTimeInterval minAge);
 static void loadHiddenChromeTabs(uint64_t generation);
 void scanWindowsNow(void);
 static void noteChromeSelectionChanges(NSArray<RingEntry *> *entries);
-static void prepareZoomPicture(RingEntry *entry);
 _Atomic(NSUInteger) g_systemGestureConflicts = 0;
 void refreshSystemGestureConflicts(void);
 static void requestGestureConflictNotice(void);
@@ -121,16 +119,13 @@ static void cancelGestureForSystemConflict(void);
 @property(nonatomic) NSSize layoutSize;
 @property(nonatomic, strong) NSArray<NSNumber *> *layoutThumbnailShapes;
 @property(nonatomic) NSUInteger layoutAdornmentFlags;
-@property(nonatomic, strong) NSView *pointerView;
-@property(nonatomic, strong) CAShapeLayer *pointerArrow;
 @property(nonatomic, weak) NSView *glowView;
 @property(nonatomic) NSPoint lastPointer;
-@property(nonatomic) CGFloat pointerAngle;
+@property(nonatomic) NSPoint glowMotion;
 @property(nonatomic, strong) NSMutableArray<CALayer *> *cardLayers;
 @property(nonatomic, strong) CALayer *hubLayer;
 @property(nonatomic, strong) RingEntry *currentEntry;
 - (void)movePointerTo:(NSPoint)ringPoint;
-- (void)resetPointer;
 - (void)resetSelectionVisuals;
 - (NSRect)thumbnailScreenRectForEntry:(RingEntry *)entry;
 @end
@@ -140,6 +135,7 @@ static void cancelGestureForSystemConflict(void);
 // card selection moves in steps.
 @interface SectorGlowView : NSView
 - (void)pointAt:(CGFloat)angle width:(CGFloat)width center:(NSPoint)center;
+- (void)pointBlobAt:(NSPoint)center motion:(NSPoint)motion radius:(CGFloat)radius;
 - (void)hideAnimated:(BOOL)animated;
 @end
 
@@ -148,45 +144,31 @@ static void cancelGestureForSystemConflict(void);
 static const double kPointerDeadZone = 0.22;
 static const double kPointerSelectZone = 0.28;
 // Half the size of the center area in points: the selected app's icon lives
-// there, the arrow rides on its edge and the light starts from it.
+// there, and the light starts from it.
 static const CGFloat kHubRadius = 56.0;
 // The pointer stays inside the ring of cards; only its direction matters.
 static const double kPointerReach = 0.80;
 
 _Atomic(int) g_settingCardTitles = CardTitlesNone;
-RingMediaOptions g_mediaOptions;   // main thread; the media module keeps its own copy
 _Atomic(bool) g_settingFinderTabsOneCard = false;
 _Atomic(int) g_settingCardGrouping = CardGroupingWindows;
-_Atomic(int) g_settingShortcutTrigger = ShortcutTriggerCommand;
+_Atomic(int) g_settingShortcutTrigger = ShortcutTriggerFourFingers;
 _Atomic(bool) g_settingHideMenuIcon = false;
-_Atomic(bool) g_settingSoundEffects = false;
-_Atomic(bool) g_settingPickZoom = true;   // picked card grows into its window
-_Atomic(bool) g_settingMouseHoldToSelect = true;
-_Atomic(bool) g_settingShowSiteIcons = true;   // Chrome tabs: the site's icon
-_Atomic(bool) g_settingShowAppIcons = true;    // other windows: the app's icon
+_Atomic(bool) g_settingShowSiteIcons = true;   // site icons for the center and icon-only cards
+_Atomic(bool) g_settingShowAppIcons = false;   // small icon on window pictures: off, no setting
 _Atomic(bool) g_settingThumbnails = true;     // window pictures on the cards
 _Atomic(int) g_settingBlurRadius = 20;   // 0 turns the blur off
 _Atomic(int) g_settingBackdropZoom = 5;  // percentage beyond screen size
 _Atomic(bool) g_settingCurrentWindowInCenter = false;
 _Atomic(int) g_settingMouseButton = -1;
-_Atomic(int) g_settingPointerStyle = PointerStyleHidden;
-_Atomic(int) g_settingHighlightColor = HighlightSystem;
+_Atomic(int) g_settingHighlightColor = HighlightWhite;
 _Atomic(bool) g_settingShowLight = true;   // light in the direction of the fingers
+_Atomic(bool) g_settingRingLayout = true;   // off: cards in a grid
 _Atomic(int) g_settingBackdropDimming = 50;   // percent
 NSColor *g_backdropColor;                     // main thread; nil is near black
 static NSColor *ringHighlightColor(void) {
     if (atomic_load(&g_settingHighlightColor) == HighlightWhite) return [NSColor colorWithSRGBRed:1 green:1 blue:1 alpha:1];
     return [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.systemBlueColor;
-}
-NSSound *g_selectSound;
-NSSound *g_activateSound;
-
-// Short clicks like the CS buy menu: one when the selection changes, one when
-// the chosen window opens. Off unless turned on in the menu.
-void playRingSound(NSSound *sound) {
-    if (!sound || !atomic_load(&g_settingSoundEffects)) return;
-    [sound stop];
-    [sound play];
 }
 BOOL g_replacedRunningInstance = NO;
 
@@ -256,12 +238,157 @@ static NSSize layoutCardSize(NSSize unit, CGFloat longSide) {
 
 static NSRect visibleCardRect(RingEntry *entry, NSRect card);
 
+// Ikonice imaju stalnu veličinu; slobodan ekran ne rasteže prsten.
+static NSArray<NSValue *> *compactIconLayout(NSUInteger count, NSSize screen,
+                                            CGFloat *outX, CGFloat *outY) {
+    CGFloat side = 96, radius = 0;
+    NSSize size = NSZeroSize;
+    for (;;) {
+        size = layoutCardSize(NSMakeSize(1, 1), side);
+        NSSize scaled = NSMakeSize(size.width*kSelectedCardScale, size.height*kSelectedCardScale);
+        radius = kHubRadius;
+        for (;;) {
+            BOOL clear = YES;
+            for (NSUInteger i=0; i<count && clear; i++) {
+                CGFloat angle = rawItemAngle(i, count);
+                NSPoint a = NSMakePoint(cos(angle)*radius, sin(angle)*radius);
+                clear = rectangleGap(a, scaled, NSZeroPoint, NSMakeSize(kHubRadius*2,kHubRadius*2)) >= 30;
+                for (NSUInteger j=0; j<i && clear; j++) {
+                    CGFloat other = rawItemAngle(j, count);
+                    NSPoint b = NSMakePoint(cos(other)*radius, sin(other)*radius);
+                    clear = zoomReservedPairGap(a, scaled, b, scaled) >= 24;
+                }
+            }
+            if (clear) break;
+            radius += 1;
+        }
+        BOOL fits = YES;
+        for (NSUInteger i=0; i<count; i++) {
+            CGFloat angle = rawItemAngle(i, count);
+            fits &= fabs(cos(angle)*radius)+scaled.width/2 <= screen.width/2-26 &&
+                    fabs(sin(angle)*radius)+scaled.height/2 <= screen.height/2-26;
+        }
+        if (fits || side <= 48) break;
+        side -= 4;
+    }
+    NSMutableArray *rects = [NSMutableArray arrayWithCapacity:count];
+    for (NSUInteger i=0; i<count; i++) {
+        CGFloat angle = rawItemAngle(i, count);
+        [rects addObject:[NSValue valueWithRect:NSMakeRect(screen.width/2+cos(angle)*radius-size.width/2,
+            screen.height/2+sin(angle)*radius-size.height/2, size.width, size.height)]];
+    }
+    *outX = *outY = radius;
+    return rects;
+}
+
+// Grid: cards in name order, row by row from the top, with the column count
+// that gives the largest cards. The last row is centered.
+static const CGFloat kGridSelectedScale = 1.08;
+static const double kGridTravelPerCell = 0.035;
+static _Atomic(int) g_gridColumns = 1;
+static double g_gridX = 0, g_gridY = 0;   // cursor in cells, row 0 at the top
+static _Atomic(bool) g_gridReady = false;
+static _Atomic(double) g_gridOriginX=0, g_gridOriginY=0, g_gridStepX=1, g_gridStepY=1;
+static _Atomic(double) g_gridScreenWidth=1, g_gridScreenHeight=1;
+
+static BOOL gridLayoutOn(void) { return !atomic_load(&g_settingRingLayout); }
+
+static void gridShape(NSInteger count, NSInteger *cols, NSInteger *rows) {
+    NSInteger c = MAX(1, MIN(count, (NSInteger)atomic_load(&g_gridColumns)));
+    *cols = c;
+    *rows = MAX(1, (count + c - 1) / c);
+}
+
+static void gridCellOfIndex(NSInteger index, NSInteger count, double *x, double *y) {
+    NSInteger cols, rows;
+    gridShape(count, &cols, &rows);
+    NSInteger row = index / cols, col = index % cols;
+    NSInteger inRow = row == rows - 1 ? count - row * cols : cols;
+    *x = col + (cols - inRow) / 2.0;
+    *y = row;
+}
+
+static NSInteger gridIndexAt(double x, double y, NSInteger count) {
+    if (count<=0) return -1;
+    NSInteger best=0;
+    double distance=DBL_MAX;
+    for (NSInteger i=0;i<count;i++) {
+        double cx,cy; gridCellOfIndex(i,count,&cx,&cy);
+        double d=hypot((x-cx)*atomic_load(&g_gridStepX), (y-cy)*atomic_load(&g_gridStepY));
+        if (d<distance) { distance=d; best=i; }
+    }
+    return best;
+}
+
+static void snapGridCursor(NSInteger index, NSInteger count) {
+    if (count <= 0) return;
+    if (index < 0 || index >= count) index = 0;
+    gridCellOfIndex(index, count, &g_gridX, &g_gridY);
+    atomic_store(&g_gridReady, true);
+}
+
+static NSArray<NSValue *> *gridCardLayout(NSArray<RingEntry *> *entries, NSSize screen) {
+    NSInteger count = (NSInteger)entries.count;
+    BOOL thumbnails = atomic_load(&g_settingThumbnails);
+    NSSize *units = calloc((size_t)count, sizeof(NSSize));
+    for (NSInteger i = 0; i < count; i++) {
+        NSSize size = thumbnails ? resolvedThumbnail(entries[i]).size : NSZeroSize;
+        CGFloat longest = MAX(size.width, size.height);
+        units[i] = longest > 0 ? NSMakeSize(size.width / longest, size.height / longest)
+                               : (thumbnails ? NSMakeSize(1, 0.62) : NSMakeSize(1, 1));
+    }
+    const CGFloat margin = 48, gap = 18;
+    NSInteger bestCols = 1;
+    CGFloat bestArea = -1, bestW = 0, bestH = 0;
+    for (NSInteger cols = 1; cols <= count; cols++) {
+        NSInteger rows = (count + cols - 1) / cols;
+        if (cols > 1 && (cols - 1) * rows >= count) continue;   // same rows, fewer columns fit
+        CGFloat w = (screen.width - margin * 2 - gap * (cols - 1)) / cols;
+        CGFloat h = (screen.height - margin * 2 - gap * (rows - 1)) / rows;
+        w = MIN(w, screen.width * (thumbnails ? 0.42 : 0.12));
+        h = MIN(h, screen.height * (thumbnails ? 0.55 : 0.2));
+        if (w < 20 || h < 20) continue;
+        CGFloat area = 0;
+        for (NSInteger i = 0; i < count; i++) {
+            CGFloat cw = w / kGridSelectedScale, ch = h / kGridSelectedScale;
+            CGFloat side = MIN(cw / units[i].width, MAX(1, ch - cardFooterHeight(cw)) / units[i].height);
+            area += side * units[i].width * side * units[i].height;
+        }
+        if (area > bestArea) { bestArea = area; bestCols = cols; bestW = w; bestH = h; }
+    }
+    atomic_store(&g_gridColumns, (int)bestCols);
+    NSInteger rows = MAX(1, (count + bestCols - 1) / bestCols);
+    CGFloat top = (screen.height + rows * bestH + (rows - 1) * gap) / 2;
+    CGFloat left = (screen.width - (bestCols * bestW + (bestCols - 1) * gap)) / 2;
+    atomic_store(&g_gridOriginX,left+bestW/2);
+    atomic_store(&g_gridOriginY,top-bestH/2);
+    atomic_store(&g_gridStepX,bestW+gap);
+    atomic_store(&g_gridStepY,bestH+gap);
+    atomic_store(&g_gridScreenWidth,screen.width);
+    atomic_store(&g_gridScreenHeight,screen.height);
+    NSMutableArray *rects = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+    for (NSInteger i = 0; i < count; i++) {
+        double cx, cy;
+        gridCellOfIndex(i, count, &cx, &cy);
+        NSPoint center = NSMakePoint(left + cx * (bestW + gap) + bestW / 2,
+                                     top - cy * (bestH + gap) - bestH / 2);
+        CGFloat cw = bestW / kGridSelectedScale, ch = bestH / kGridSelectedScale;
+        CGFloat side = MIN(cw / units[i].width, MAX(1, ch - cardFooterHeight(cw)) / units[i].height);
+        NSSize size = layoutCardSize(units[i], side);
+        [rects addObject:[NSValue valueWithRect:NSMakeRect(center.x - size.width / 2, center.y - size.height / 2,
+                                                           size.width, size.height)]];
+    }
+    free(units);
+    return rects;
+}
+
 // Traži najkrupnije snimke i najkompaktniju elipsu bez sudara, sa prostorom
 // za selekciju, susede i centralnu ikonicu. Računa se jednom po otvaranju.
 static NSArray<NSValue *> *adaptiveCardLayout(NSArray<RingEntry *> *entries, NSSize screen,
                                              CGFloat *outX, CGFloat *outY) {
     NSUInteger count = entries.count;
     if (!count) { *outX = *outY = 0; return @[]; }
+    if (!atomic_load(&g_settingThumbnails)) return compactIconLayout(count, screen, outX, outY);
     // Large displays can fit bigger thumbnails with slightly tighter spacing.
     CGFloat minimumCardGap = screen.width >= 1600 && screen.height >= 900 ? 16.0 : 24.0;
     NSSize *units = calloc(count, sizeof(NSSize));
@@ -470,8 +597,7 @@ static NSRect visibleCardRect(RingEntry *entry, NSRect card) {
         CGFloat fit = MIN(NSWidth(content)/thumbnail.size.width,NSHeight(content)/thumbnail.size.height);
         NSSize size = NSMakeSize(thumbnail.size.width*fit,thumbnail.size.height*fit);
         visible = NSMakeRect(NSMidX(content)-size.width/2,NSMidY(content)-size.height/2,size.width,size.height);
-        BOOL chrome = [entry.application.bundleIdentifier isEqualToString:@"com.google.Chrome"];
-        BOOL badge = (chrome && atomic_load(&g_settingShowSiteIcons)) || atomic_load(&g_settingShowAppIcons);
+        BOOL badge = atomic_load(&g_settingShowAppIcons);
         if (badge && entry.icon) {
             CGFloat side = MIN(56.0,MAX(24.0,NSWidth(card)*0.15));
             visible = NSUnionRect(visible,NSMakeRect(NSMidX(content)-side/2,NSMinY(content)-side*0.40,side,side));
@@ -601,6 +727,11 @@ static void cardSector(NSInteger i, NSUInteger count, CGFloat *startAngle, CGFlo
     NSPoint _center;
     CGFloat _glowRadius;
     BOOL _visible;
+    CAGradientLayer *_blob;
+    BOOL _blobMode;
+    CGPoint _blobTarget, _blobPoint;
+    CGFloat _blobRadius, _blobStretch, _blobStretchTarget, _blobAngle;
+    CFTimeInterval _blobLastInput, _blobLastMotion;
 }
 
 // The light points at a spot that moves in a straight line toward the new
@@ -695,7 +826,66 @@ static const CGFloat kBeamMaxWidth = 3.6;   // radians; a soft glow all around t
     [CATransaction commit];
 }
 
+// A soft pool beneath the grid selection stretches along finger travel.
+// The display link keeps relaxing the shape even when touch frames stop.
+- (void)pointBlobAt:(NSPoint)center motion:(NSPoint)motion radius:(CGFloat)radius {
+    if (!atomic_load(&g_settingShowLight)) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL fresh = !_blobMode || !_visible;
+    _blobMode = YES;
+    if (!_blob) {
+        _blob = [CAGradientLayer layer];
+        _blob.type = kCAGradientLayerRadial;
+        _blob.startPoint = CGPointMake(0.5, 0.5);
+        _blob.endPoint = CGPointMake(1, 1);
+        _blob.colors = _gradient.colors;
+        _blob.locations = _gradient.locations;
+        [self.layer addSublayer:_blob];
+    }
+    _blobTarget = NSPointToCGPoint(center);
+    _blobRadius = radius;
+    CGFloat dt = MAX(1.0 / 240.0, MIN(0.05, now - _blobLastInput));
+    if (hypot(motion.x, motion.y) > 0.00005) {
+        _blobAngle = atan2(motion.y, motion.x);
+        _blobStretchTarget = MIN(1.0, hypot(motion.x, motion.y) / dt / 0.35);
+        _blobLastMotion = now;
+    }
+    _blobLastInput = now;
+    if (fresh) {
+        _blobPoint = _blobTarget;
+        _blobStretch = _blobStretchTarget = 0;
+        _level = 1;
+    }
+    _visible = YES;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _gradient.opacity = 0;
+    [CATransaction commit];
+    [self startFrames];
+}
+
+- (void)stepBlobAtTime:(CFTimeInterval)now delta:(CGFloat)dt {
+    if (now - _blobLastMotion > 0.07) _blobStretchTarget = 0;
+    _blobPoint = _blobTarget; // Free cursor: cards never pull the light toward their centers.
+    _blobStretch += (_blobStretchTarget - _blobStretch) * (1.0 - exp(-dt / 0.09));
+    _level += ((_visible ? 1.0 : 0.0) - _level) * (1.0 - exp(-dt / 0.07));
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _blob.bounds = CGRectMake(0, 0, _blobRadius * 2, _blobRadius * 2);
+    _blob.position = _blobPoint;
+    // A forward bulge and a narrower cross-axis give a soft egg shape.
+    _blob.startPoint = CGPointMake(0.5 - _blobStretch * 0.08, 0.5);
+    _blob.affineTransform = CGAffineTransformConcat(
+        CGAffineTransformMakeScale(1 + _blobStretch * 0.85, 1 - _blobStretch * 0.18),
+        CGAffineTransformMakeRotation(_blobAngle));
+    _blob.opacity = _level;
+    [CATransaction commit];
+    if (!_visible && _level < 0.01) _displayLink.paused = YES;
+}
+
 - (void)pointAt:(CGFloat)angle width:(CGFloat)width center:(NSPoint)center {
+    _blobMode = NO;
+    _blob.opacity = 0;
     if (!atomic_load(&g_settingShowLight)) return;
     _target = CGPointMake(cos(angle), sin(angle));
     _targetWidth = width;   // eases in with the frames below
@@ -736,7 +926,7 @@ static const CGFloat kBeamMaxWidth = 3.6;   // radians; a soft glow all around t
         _displayLink = [self displayLinkWithTarget:self selector:@selector(stepBeam:)];
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     }
-    _lastFrame = 0;
+    if (_displayLink.paused) _lastFrame = 0;
     _displayLink.paused = NO;
 }
 
@@ -746,6 +936,7 @@ static const CGFloat kBeamMaxWidth = 3.6;   // radians; a soft glow all around t
     CFTimeInterval now = link.timestamp;
     CGFloat dt = (CGFloat)(_lastFrame > 0 ? MIN(now - _lastFrame, 0.05) : 1.0 / 120.0);
     _lastFrame = now;
+    if (_blobMode) { [self stepBlobAtTime:now delta:dt]; return; }
     // Small steps keep the spring stable when a frame comes late.
     for (CGFloat left = dt; left > 0; left -= 1.0 / 240.0) {
         CGFloat step = MIN(left, (CGFloat)(1.0 / 240.0));
@@ -776,6 +967,7 @@ static const CGFloat kBeamMaxWidth = 3.6;   // radians; a soft glow all around t
     [CATransaction setDisableActions:YES];
     [_gradient removeAllAnimations];
     _gradient.opacity = 0;
+    _blob.opacity = 0;
     [CATransaction commit];
 }
 @end
@@ -794,11 +986,20 @@ static const CGFloat kBeamMaxWidth = 3.6;   // radians; a soft glow all around t
         NSSize size = resolvedThumbnail(entry).size;
         [shapes addObject:@(size.width > 0 && size.height > 0 ? size.height/size.width : 0)];
     }
-    NSUInteger flags = atomic_load(&g_settingCardTitles)*4 + atomic_load(&g_settingShowAppIcons)*2 + atomic_load(&g_settingShowSiteIcons);
+    NSUInteger flags = atomic_load(&g_settingThumbnails)*16 + atomic_load(&g_settingCardTitles)*4 + atomic_load(&g_settingShowAppIcons)*2 + atomic_load(&g_settingShowSiteIcons) + gridLayoutOn()*32;
     if (self.layoutEntries == self.entries && NSEqualSizes(self.layoutSize, self.bounds.size) &&
         self.layoutAdornmentFlags == flags && [self.layoutThumbnailShapes isEqualToArray:shapes]) return;
     self.layoutAdornmentFlags = flags;
     self.layoutThumbnailShapes = shapes;
+    if (gridLayoutOn()) {
+        self.layoutRects = gridCardLayout(self.entries, self.bounds.size);
+        self.layoutEntries = self.entries;
+        self.layoutSize = self.bounds.size;
+        self.ringRadius = self.ringRadiusY = 0;
+        self.anchorPoint = NSMakePoint(NSWidth(self.bounds) / 2, NSHeight(self.bounds) / 2);
+        atomic_store(&g_layoutAngleCount, 0);
+        return;
+    }
     CGFloat radiusX, radiusY;
     self.layoutRects = adaptiveCardLayout(self.entries, self.bounds.size, &radiusX, &radiusY);
     self.layoutEntries = self.entries;
@@ -894,7 +1095,7 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
         NSRect rect = [self cardRectForIndex:i];
         CGPoint position = CGPointMake(NSMidX(rect), NSMidY(rect));
         BOOL isSelected = hasSelection && (NSInteger)i == selected;
-        if (hasSelection && !isSelected) {
+        if (hasSelection && !isSelected && !gridLayoutOn()) {
             // Oba suseda se odmaknu od izabrane kartice, do 18 tačaka.
             NSUInteger distance = MIN((i + self.entries.count - selected) % self.entries.count,
                                       (selected + self.entries.count - i) % self.entries.count);
@@ -909,7 +1110,7 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
                 }
             }
         }
-        CGFloat scale = isSelected ? kSelectedCardScale : 1.0;
+        CGFloat scale = isSelected ? (gridLayoutOn() ? kGridSelectedScale : kSelectedCardScale) : 1.0;
         // Uvećanje i pomeranje ostaju unutar ivica ekrana.
         CGFloat halfWidth = NSWidth(rect) * scale / 2.0 + 8.0;
         CGFloat halfHeight = NSHeight(rect) * scale / 2.0 + 8.0;
@@ -975,7 +1176,11 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
     [CATransaction setDisableActions:YES];
     NSInteger selected = self.selectedIndex;
     BOOL valid = selected >= 0 && selected < (NSInteger)self.entries.count;
-    self.hubLayer.hidden = NO;
+    self.hubLayer.hidden = gridLayoutOn();
+    if (gridLayoutOn()) {
+        [CATransaction commit];
+        return;
+    }
     if (self.currentEntry) {
         NSImage *thumbnail = resolvedThumbnail(self.currentEntry);
         NSImage *icon = self.currentEntry.icon;
@@ -1005,7 +1210,7 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
             [[NSColor colorWithWhite:1 alpha:0.8] setStroke];
             shape.lineWidth = 1.5;
             [shape stroke];
-            NSString *label = @"Ostani ovde";
+            NSString *label = @"Stay here";
             NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightMedium],
                                     NSForegroundColorAttributeName:NSColor.whiteColor};
             NSSize textSize = [label sizeWithAttributes:attrs];
@@ -1068,7 +1273,7 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
             [cross moveToPoint:NSMakePoint(44,57+shift)]; [cross lineToPoint:NSMakePoint(68,81+shift)];
             [cross moveToPoint:NSMakePoint(44,81+shift)]; [cross lineToPoint:NSMakePoint(68,57+shift)];
             [cross stroke];
-            NSString *label=@"Otpusti za izlazak";
+            NSString *label=@"Release to cancel";
             NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
                 NSForegroundColorAttributeName:NSColor.whiteColor};
             NSSize size=[label sizeWithAttributes:attrs];
@@ -1122,10 +1327,7 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
     [self updateHubAnimated:YES];
     if (selectedIndex >= 0 && selectedIndex < (NSInteger)self.entries.count) {
         [self updateGlow];
-        playRingSound(g_selectSound);
-        prepareZoomPicture(self.entries[selectedIndex]);
     } else {
-        prepareZoomPicture(nil);
         [(SectorGlowView *)self.glowView hideAnimated:YES];
     }
 }
@@ -1136,6 +1338,16 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
     NSUInteger count = self.entries.count;
     NSInteger selectedIndex = self.selectedIndex;
     if (selectedIndex < 0 || selectedIndex >= (NSInteger)count) return;
+    if (gridLayoutOn()) {
+        NSRect card = [self cardRectForIndex:(NSUInteger)selectedIndex];
+        NSPoint local = NSMakePoint(atomic_load(&g_gridOriginX)+self.lastPointer.x*atomic_load(&g_gridStepX),
+                                    atomic_load(&g_gridOriginY)-self.lastPointer.y*atomic_load(&g_gridStepY));
+        NSPoint center = [self convertPoint:local toView:self.glowView];
+        CGFloat radius = MAX(100, MIN(260, MAX(NSWidth(card), NSHeight(card)) * 0.7));
+        [(SectorGlowView *)self.glowView pointBlobAt:center motion:self.glowMotion radius:radius];
+        self.glowMotion = NSZeroPoint;
+        return;
+    }
     CGFloat startAngle = 0, endAngle = 0;
     cardSector(selectedIndex, count, &startAngle, &endAngle);
     NSPoint pointer = self.lastPointer;
@@ -1144,90 +1356,14 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
     [(SectorGlowView *)self.glowView pointAt:angle width:endAngle - startAngle center:self.anchorPoint];
 }
 
-// The pointer (an arrow that turns to point away from the center, or a dot)
-// is its own small layer. Following the fingers never redraws the thumbnails.
-- (void)resetPointer {
-    [self.pointerView removeFromSuperview];
-    self.pointerView = nil;
-    self.pointerArrow = nil;
-}
-
+// Following the fingers updates only the light, without redrawing thumbnails.
 - (void)movePointerTo:(NSPoint)ringPoint {
-    BOOL created = !self.pointerView;
-    if (!self.pointerView) {
-        const CGFloat size = 40.0;
-        NSView *holder = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size, size)];
-        holder.wantsLayer = YES;
-        CAShapeLayer *arrow = [CAShapeLayer layer];
-        arrow.bounds = CGRectMake(-size / 2.0, -size / 2.0, size, size);
-        arrow.position = CGPointMake(size / 2.0, size / 2.0);
-        CGMutablePathRef path = CGPathCreateMutable();
-        if (atomic_load(&g_settingPointerStyle) == PointerStyleDot) {
-            CGPathAddEllipseInRect(path, NULL, CGRectMake(-8, -8, 16, 16));
-        } else {
-            CGPathMoveToPoint(path, NULL, 14, 0);
-            CGPathAddLineToPoint(path, NULL, -9, 10);
-            CGPathAddLineToPoint(path, NULL, -4, 0);
-            CGPathAddLineToPoint(path, NULL, -9, -10);
-            CGPathCloseSubpath(path);
-        }
-        arrow.path = path;
-        CGPathRelease(path);
-        arrow.fillColor = [NSColor colorWithCalibratedWhite:1.0 alpha:0.95].CGColor;
-        arrow.strokeColor = ringHighlightColor().CGColor;
-        arrow.lineWidth = 1.5;
-        arrow.lineJoin = kCALineJoinRound;
-        arrow.shadowColor = ringHighlightColor().CGColor;
-        arrow.shadowOpacity = 0.8;
-        arrow.shadowRadius = 6.0;
-        arrow.shadowOffset = CGSizeZero;
-        arrow.affineTransform = CGAffineTransformMakeRotation((CGFloat)M_PI_2);
-        [holder.layer addSublayer:arrow];
-        holder.hidden = atomic_load(&g_settingPointerStyle) == PointerStyleHidden;
-        holder.layer.zPosition = 10;   // iznad kartica
-        [self addSubview:holder];
-        self.pointerView = holder;
-        self.pointerArrow = arrow;
-    }
+    self.glowMotion = gridLayoutOn()
+        ? NSMakePoint((ringPoint.x-self.lastPointer.x)*kGridTravelPerCell, -(ringPoint.y-self.lastPointer.y)*kGridTravelPerCell)
+        : NSMakePoint(ringPoint.x-self.lastPointer.x, ringPoint.y-self.lastPointer.y);
     self.lastPointer = ringPoint;
     [self updateGlow];
-    CGFloat radius = hypot(ringPoint.x, ringPoint.y);
-    BOOL reset = radius < 0.001;
-    // U samom centru sitno podrhtavanje prstiju nema pouzdan pravac.
-    CGFloat angle = reset ? M_PI_2 : (radius < 0.025 && !created ? self.pointerAngle : atan2(ringPoint.y, ringPoint.x));
-    CGFloat distance = MAX(radius * self.ringRadius, kHubRadius + 16.0);
-    CALayer *layer = self.pointerView.layer;
-    CALayer *visible = layer.presentationLayer;
-    CGPoint start = visible ? visible.position : layer.position;
-    CALayer *visibleArrow = self.pointerArrow.presentationLayer;
-    CGFloat startAngle = visibleArrow ? [[visibleArrow valueForKeyPath:@"transform.rotation.z"] doubleValue] : self.pointerAngle;
-    CGFloat targetAngle = startAngle + remainder(angle - startAngle, 2.0 * M_PI);
-    self.pointerAngle = angle;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    NSSize size = self.pointerView.frame.size;
-    [self.pointerView setFrameOrigin:NSMakePoint(self.anchorPoint.x + cos(angle) * distance - size.width / 2.0,
-                                                 self.anchorPoint.y + sin(angle) * distance - size.height / 2.0)];
-    self.pointerArrow.affineTransform = CGAffineTransformMakeRotation(targetAngle);
-    if (!created && !reset && !self.pointerView.hidden) {
-        // Nastavi od trenutno prikazanog položaja, bez skoka pri novom uzorku.
-        CABasicAnimation *movement = [CABasicAnimation animationWithKeyPath:@"position"];
-        movement.fromValue = [NSValue valueWithPoint:NSPointFromCGPoint(start)];
-        movement.toValue = [NSValue valueWithPoint:NSPointFromCGPoint(layer.position)];
-        movement.duration = 0.065;
-        movement.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        [layer addAnimation:movement forKey:@"pointerMovement"];
-        CABasicAnimation *rotation = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
-        rotation.fromValue = @(startAngle);
-        rotation.toValue = @(targetAngle);
-        rotation.duration = movement.duration;
-        rotation.timingFunction = movement.timingFunction;
-        [self.pointerArrow addAnimation:rotation forKey:@"pointerRotation"];
-    } else {
-        [layer removeAnimationForKey:@"pointerMovement"];
-        [self.pointerArrow removeAnimationForKey:@"pointerRotation"];
-    }
-    [CATransaction commit];
+
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -1262,8 +1398,13 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
         NSSize fitted = NSMakeSize(thumbnail.size.width * scale, thumbnail.size.height * scale);
         NSRect imageRect = NSMakeRect(NSMidX(content) - fitted.width / 2, NSMidY(content) - fitted.height / 2,
                                       fitted.width, fitted.height);
+        // The window's own rounded corners are black in the JPEG picture, so the
+        // clip follows the window's corner radius (up to 26 pt) at card scale.
+        CGFloat windowWidth = entry.windowBounds.size.width;
+        CGFloat radius = windowWidth > 1 ? MAX(8.0, 26.0 * fitted.width / windowWidth) : 8.0;
+        radius = MIN(radius, MIN(fitted.width, fitted.height) / 4);
         [NSGraphicsContext saveGraphicsState];
-        [[NSBezierPath bezierPathWithRoundedRect:imageRect xRadius:8 yRadius:8] addClip];
+        [[NSBezierPath bezierPathWithRoundedRect:imageRect xRadius:radius yRadius:radius] addClip];
         [thumbnail drawInRect:imageRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
         [NSGraphicsContext restoreGraphicsState];
         drawCardBadgeIcon(entry, content);
@@ -1294,7 +1435,6 @@ static CGRect cardThumbnailRect(CGRect layerBounds, NSRect rect, NSImage *thumbn
 static RingPanel *g_panel;
 static RingPanel *g_snapshotPanel;
 static RingView *g_ringView;
-void ringViewResetPointer(void) { [g_ringView resetPointer]; }
 static SectorGlowView *g_glowView;
 static NSView *g_dimView;
 static CALayer *g_magnifiedBackdrop;
@@ -1307,14 +1447,14 @@ static _Atomic(bool) g_mouseGestureActive = false;
 static _Atomic(bool) g_keyboardGestureActive = false;
 static _Atomic(int) g_mouseGestureButton = -1;
 _Atomic(bool) g_mouseButtonLearning = false;
+_Atomic(uint64_t) g_mouseLearningEndedNanos = 0;   // the settings window ignores Esc right after
 static _Atomic(int) g_learnedButtonAwaitingUp = -1;
 static _Atomic(int) g_learnedKeyAwaitingUp = -1;
 // Click mode: the ring stays open after the activation until the same button
 // or a left click picks the card. A Logi Back/Forward swipe has no press
 // duration, so it always works this way.
-static _Atomic(bool) g_clickGestureActive = false;
+static _Atomic(bool) g_logiSwipeGestureActive = false;
 static _Atomic(bool) g_swallowLeftMouseUp = false;
-static _Atomic(int) g_swallowOtherMouseUp = -1;
 // The swipe's direction is only known at its end, so its start is held back
 // and posted again when the swipe turns out not to be the activation.
 static CGEventRef g_heldSwipeBegin = NULL;
@@ -1330,16 +1470,12 @@ static double g_previousY = 0.0;
 // Virtual pointer in ring units: cards sit on the ellipse ringEllipseRadii(count, 1).
 static double g_pointerX = 0.0;
 static double g_pointerY = 0.0;
+static NSPoint selectionPointer(void) {
+    return gridLayoutOn() ? NSMakePoint(g_gridX,g_gridY) : NSMakePoint(g_pointerX,g_pointerY);
+}
+
 static double g_trackpadAspect = 0.68;
 static NSInteger g_selectedIndex = -1;
-static _Atomic(uint64_t) g_touchStartedNanos=0;
-static _Atomic(bool) g_quickTapEligible=false;
-static double g_touchMaxTravel=0;
-static const NSInteger kQuickPreviousSelection=-2;
-// Istorija i snimak prethodnog prozora pripadaju glavnom redu.
-static NSMutableArray<NSString *> *g_recentWindowKeys;
-static NSString *g_quickTapWindowKey;
-static NSTimer *g_recentWindowTimer;
 static NSArray<RingEntry *> *g_ringPageEntries;
 static NSUInteger g_ringPage;
 static NSTextField *g_ringPageLabel;
@@ -1385,7 +1521,15 @@ static dispatch_queue_t g_windowActivationQueue;
 static dispatch_queue_t g_windowScanQueue;
 static dispatch_source_t g_scanTimer;
 static _Atomic(bool) g_isScanning = false;
-static _Atomic(bool) g_chromePrefetchActive = false;
+// Broj poslednjeg zahteva za skeniranje. Sporiji, stariji sken ne sme da vrati
+// prozor koji je u međuvremenu zatvoren.
+static _Atomic uint64_t g_scanSerial = 0;
+static _Atomic bool g_chromeConfirmInFlight = false;
+static _Atomic bool g_chromeConfirmAgain = false;
+static _Atomic bool g_chromeConfirmBlocksMenu = false;
+static NSSet<NSString *> *g_confirmedClosedChromeTabs;
+static NSTimeInterval g_confirmedChromeAt = 0;
+static uint64_t g_ringWaitGeneration = 0;
 static _Atomic(int) g_activeTouchCount = 0;
 static NSTimeInterval g_chromePrefetchHoldUntil = 0;
 static os_unfair_lock g_selectionLock = OS_UNFAIR_LOCK_INIT;
@@ -1491,16 +1635,16 @@ static BOOL claimSingleInstance(void) {
 }
 
 static BOOL runChromeScript(NSString *source);
-static void setCommandShortcutMode(BOOL enabled);
-static void pollCommandShortcuts(uint64_t generation);
+static void setShortcutSectionMode(BOOL enabled);
+static void pollShortcutSection(uint64_t generation);
 void applyShortcutSection(void);
-static BOOL shortcutSectionWanted(int trigger, BOOL commandHeld, BOOL fourFingersHeld);
+static BOOL shortcutSectionWanted(int trigger, BOOL fourFingersHeld);
 static BOOL fourFingersCancelOpenMenu(int trigger);
 static _Atomic(bool) g_fourFingerShortcutHeld = false;
 static _Atomic(uint64_t) g_fourFingerReleaseCandidateNanos = 0;
 static NSArray<RingEntry *> *g_standardRingEntries;
-static BOOL g_commandShortcutMode=NO;
-_Atomic(unsigned) g_shortcutMask=47;
+static BOOL g_shortcutSectionMode=NO;
+_Atomic(unsigned) g_shortcutMask=kShortcutAllMask;
 _Atomic(unsigned) g_persistentShortcutMask=0;
 static NSArray<RingEntry *> *entriesWithPersistentShortcuts(NSArray<RingEntry *> *entries);
 
@@ -1521,7 +1665,7 @@ static void startDiagnosticLoggingAt(NSString *directory, NSUInteger limit) {
     NSError *error=nil;
     if (![NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES
         attributes:@{NSFilePosixPermissions:@0700} error:&error]) {
-        NSLog(@"Dijagnostički dnevnik nije otvoren: %@",error.localizedDescription);
+        NSLog(@"Diagnostic log could not be opened: %@",error.localizedDescription);
         return;
     }
     g_diagnosticPath=[directory stringByAppendingPathComponent:@"events.jsonl"];
@@ -1638,6 +1782,7 @@ static void beginMouseGesture(CGEventRef event, int button) {
     g_pointerX = 0.0;
     g_pointerY = 0.0;
     g_selectedIndex = -1;
+    atomic_store(&g_gridReady, false);
     g_cursorAtGestureStart = CGEventGetLocation(event);
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
     diagnosticEvent(@"gesture_start",@{@"source":@"mouse",@"button":@(button)});
@@ -1656,6 +1801,7 @@ static void beginKeyboardGesture(CGEventRef event) {
     g_pointerX = 0.0;
     g_pointerY = 0.0;
     g_selectedIndex = -1;
+    atomic_store(&g_gridReady, false);
     g_cursorAtGestureStart = CGEventGetLocation(event);
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
     diagnosticEvent(@"gesture_start",@{@"source":@"keyboard"});
@@ -1687,7 +1833,7 @@ static void releaseHeldSwipeBegin(CGEventTapProxy proxy, BOOL post) {
 
 static void finishMouseDrivenGesture(NSInteger selection) {
     atomic_store(&g_mouseGestureActive, false);
-    atomic_store(&g_clickGestureActive, false);
+    atomic_store(&g_logiSwipeGestureActive, false);
     atomic_store(&g_mouseGestureButton, -1);
     atomic_store(&g_gestureEnding, true);
     uint64_t generation = atomic_load(&g_gestureGeneration);
@@ -1703,7 +1849,7 @@ static void updateMouseGesture(CGEventRef event) {
     NSInteger selection = pointerSelection(atomic_load(&g_windowEntryCount), g_selectedIndex);
     if (selection != g_selectedIndex) g_selectedIndex = selection;
     scheduleSelectionUpdate(atomic_load(&g_gestureGeneration), g_selectedIndex,
-                            NSMakePoint(g_pointerX, g_pointerY));
+                            selectionPointer());
     // An event tap can consume the movement while still letting the Window
     // Server advance the visible cursor on some mouse drivers. Pin it to the
     // press location after reading the raw deltas used by the ring.
@@ -1722,14 +1868,7 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
         }
         return event;
     }
-    if (atomic_load(&g_gestureActive) && type==kCGEventFlagsChanged) {
-        uint64_t generation=atomic_load(&g_gestureGeneration);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation==atomic_load(&g_gestureGeneration) && atomic_load(&g_gestureActive))
-                applyShortcutSection();
-        });
-        return event;
-    }
+
     if (atomic_load(&g_gestureActive) && (type==kCGEventKeyDown || type==kCGEventKeyUp)) {
         int key=(int)CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode);
         if (key==123 || key==124) {
@@ -1785,30 +1924,21 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
             return event;
         }
         releaseHeldSwipeBegin(proxy, NO);
-        if (atomic_load(&g_clickGestureActive)) {
+        if (atomic_load(&g_logiSwipeGestureActive)) {
             finishMouseDrivenGesture(g_selectedIndex);
         } else if (!atomic_load(&g_gestureActive)) {
             beginMouseGesture(event, configuredButton);
-            if (atomic_load(&g_mouseGestureActive)) atomic_store(&g_clickGestureActive, true);
+            if (atomic_load(&g_mouseGestureActive)) atomic_store(&g_logiSwipeGestureActive, true);
         }
         return NULL;
     }
     if (type == kCGEventLeftMouseUp && atomic_exchange(&g_swallowLeftMouseUp, false)) {
         return NULL;
     }
-    if (type == kCGEventOtherMouseUp && eventButton >= 0 &&
-        atomic_compare_exchange_strong(&g_swallowOtherMouseUp, &(int){eventButton}, -1)) {
-        return NULL;
-    }
-    if (atomic_load(&g_clickGestureActive)) {
+    if (atomic_load(&g_logiSwipeGestureActive)) {
         if (type == kCGEventMouseMoved || type == kCGEventLeftMouseDragged ||
             type == kCGEventOtherMouseDragged) {
             updateMouseGesture(event);
-            return NULL;
-        }
-        if (type == kCGEventOtherMouseDown && eventButton == atomic_load(&g_mouseGestureButton)) {
-            atomic_store(&g_swallowOtherMouseUp, eventButton);
-            finishMouseDrivenGesture(g_selectedIndex);
             return NULL;
         }
         if (type == kCGEventLeftMouseDown) {
@@ -1823,9 +1953,10 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
     }
     // While recording, the next mouse button or key press (for example the
     // shortcut Logi Options+ sends for a side button) becomes the activation.
-    // Escape cancels recording.
+    // Escape clears the recorded button.
     BOOL learnable = type == kCGEventOtherMouseDown || (type == kCGEventKeyDown && !keyRepeat);
     if (learnable && atomic_exchange(&g_mouseButtonLearning, false)) {
+        atomic_store(&g_mouseLearningEndedNanos, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
         int learned = -1;
         if (type == kCGEventOtherMouseDown) {
             learned = eventButton;
@@ -1834,10 +1965,8 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
             atomic_store(&g_learnedKeyAwaitingUp, keyCode);
             if (keyCode != kEscapeKeyCode) learned = kMouseActivationKeyBase + keyCode;
         }
-        if (learned != -1) {
-            persistMouseActivationSetting(learned);
-            NSLog(@"[mouse] learned activation %d", learned);
-        }
+        persistMouseActivationSetting(learned);   // Esc (-1) clears the button
+        NSLog(@"[mouse] learned activation %d", learned);
         dispatch_async(dispatch_get_main_queue(), ^{
             [[NSNotificationCenter defaultCenter]
                 postNotificationName:kMouseButtonLearnedNotification
@@ -1881,16 +2010,12 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
         beginMouseGesture(event, configuredButton);
         return NULL;
     }
-    if (atomic_load(&g_mouseGestureActive) && !atomic_load(&g_clickGestureActive)) {
+    if (atomic_load(&g_mouseGestureActive) && !atomic_load(&g_logiSwipeGestureActive)) {
         if (type == kCGEventMouseMoved || type == kCGEventOtherMouseDragged) {
             updateMouseGesture(event);
         } else if (type == kCGEventOtherMouseUp &&
                    eventButton == atomic_load(&g_mouseGestureButton)) {
-            if (atomic_load(&g_settingMouseHoldToSelect)) {
-                finishMouseDrivenGesture(g_selectedIndex);
-            } else {
-                atomic_store(&g_clickGestureActive, true);   // stays open until the next click
-            }
+            finishMouseDrivenGesture(g_selectedIndex);
         }
         return NULL;
     }
@@ -1910,7 +2035,9 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
     }
     int64_t momentumPhase = type == kCGEventScrollWheel
         ? CGEventGetIntegerValueField(event, kCGScrollWheelEventMomentumPhase) : 0;
-    if (atomic_load(&g_scrollSuppressionActive)) {
+    // After lift, suppress only residual scrolling. Window focus uses mouse
+    // events too; swallowing all input here could undo a completed pick.
+    if (type == kCGEventScrollWheel && atomic_load(&g_scrollSuppressionActive)) {
         uint64_t nowNanos = (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000000000.0);
         uint64_t untilNanos = atomic_load(&g_scrollSuppressionUntilNanos);
         if (nowNanos < untilNanos) {
@@ -1952,7 +2079,6 @@ static void *runScrollEventTap(void *unused) {
                                          CGEventMaskBit(kCGEventOtherMouseDragged) |
                                          CGEventMaskBit(kCGEventKeyDown) |
                                          CGEventMaskBit(kCGEventKeyUp) |
-                                         CGEventMaskBit(kCGEventFlagsChanged) |
                                          CGEventMaskBit(kGestureEventType);
         g_scrollEventTap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
                                             kCGEventTapOptionDefault, protectedInputMask,
@@ -2082,6 +2208,10 @@ static void setPanelBlur(int radius) {
 static void moveMagnifiedBackdrop(NSPoint pointer) {
     if (!g_magnifiedBackdrop || g_magnifiedBackdrop.hidden) return;
     NSSize size = g_panel.contentView.bounds.size;
+    if (gridLayoutOn()) {
+        pointer.x=2*(atomic_load(&g_gridOriginX)+pointer.x*atomic_load(&g_gridStepX))/MAX(1,size.width)-1;
+        pointer.y=2*(atomic_load(&g_gridOriginY)-pointer.y*atomic_load(&g_gridStepY))/MAX(1,size.height)-1;
+    }
     CGFloat zoom = 1.0 + atomic_load(&g_settingBackdropZoom) / 100.0;
     CGFloat x = fmax(-1.0, fmin(1.0, pointer.x));
     CGFloat y = fmax(-1.0, fmin(1.0, pointer.y));
@@ -2100,7 +2230,7 @@ static void moveMagnifiedBackdrop(NSPoint pointer) {
 
 static void captureMagnifiedBackdrop(NSScreen *screen, uint64_t generation, int attempt) {
     NSNumber *displayNumber = screen.deviceDescription[@"NSScreenNumber"];
-    if (!displayNumber || atomic_load(&g_settingBackdropZoom) == 0) return;
+    if (!atomic_load(&g_settingThumbnails) || !displayNumber || atomic_load(&g_settingBackdropZoom) == 0) return;
     CGDirectDisplayID displayID = displayNumber.unsignedIntValue;
     NSInteger captureWidth = (NSInteger)lround(NSWidth(screen.frame));
     NSInteger captureHeight = (NSInteger)lround(NSHeight(screen.frame));
@@ -2108,11 +2238,11 @@ static void captureMagnifiedBackdrop(NSScreen *screen, uint64_t generation, int 
     if (!captureQueue) captureQueue = dispatch_queue_create("touchpad.ring.backdrop",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     dispatch_async(captureQueue, ^{
-        if (generation != atomic_load(&g_gestureGeneration)) return;
+        if (!atomic_load(&g_settingThumbnails) || generation != atomic_load(&g_gestureGeneration)) return;
         if (!CGPreflightScreenCaptureAccess()) return;
         [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
             completionHandler:^(SCShareableContent *content, NSError *error) {
-            if (generation != atomic_load(&g_gestureGeneration)) return;
+            if (!atomic_load(&g_settingThumbnails) || generation != atomic_load(&g_gestureGeneration)) return;
             if (error) {
                 diagnosticEvent(@"backdrop_failed", @{@"stage":@"list", @"error":error.localizedDescription ?: @"unknown"});
                 return;
@@ -2157,7 +2287,7 @@ static void captureMagnifiedBackdrop(NSScreen *screen, uint64_t generation, int 
                 }
                 CGImageRef retained = CGImageRetain(captured);
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (generation == atomic_load(&g_gestureGeneration) &&
+                    if (atomic_load(&g_settingThumbnails) && generation == atomic_load(&g_gestureGeneration) &&
                         atomic_load(&g_ringOverlayVisible) && atomic_load(&g_gestureActive)) {
                         [g_snapshotPanel setFrame:screen.frame display:NO];
                         [CATransaction begin];
@@ -2192,76 +2322,11 @@ static void captureMagnifiedBackdrop(NSScreen *screen, uint64_t generation, int 
 
 static void refreshChromeMembershipForRing(uint64_t generation);
 
-static NSString *recentWindowKey(RingEntry *entry) {
-    if (entry.isShortcut || entry.isSettings || !entry.application || entry.application.isTerminated ||
-        entry.windowID==kCGNullWindowID || (entry.isTab && !entry.isSelectedTab)) return nil;
-    return [NSString stringWithFormat:@"%d:%u",entry.application.processIdentifier,entry.windowID];
-}
-
-static void recordRecentWindow(NSString *key) {
-    if (!key.length) return;
-    if (!g_recentWindowKeys) g_recentWindowKeys=[NSMutableArray array];
-    [g_recentWindowKeys removeObject:key];
-    [g_recentWindowKeys insertObject:key atIndex:0];
-    if (g_recentWindowKeys.count>64) [g_recentWindowKeys removeLastObject];
-}
-
-static void updateRecentWindowHistory(void) {
-    if (atomic_load(&g_chromePrefetchActive)) return;
-    pid_t frontPID=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-    if (frontPID==getpid()) return;
-    NSMutableDictionary<NSNumber *,NSString *> *keys=[NSMutableDictionary dictionary];
-    for (RingEntry *entry in g_windowEntries) {
-        NSString *key=recentWindowKey(entry);
-        if (key) keys[@(entry.windowID)]=key;
-    }
-    NSArray *windows=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
-    // Početni redosled daje rezervu dok se ne zabeleži prva promena fokusa.
-    if (!g_recentWindowKeys.count) {
-        g_recentWindowKeys=[NSMutableArray array];
-        for (NSDictionary *info in windows) {
-            NSString *key=keys[info[(id)kCGWindowNumber]];
-            if (key && [info[(id)kCGWindowLayer] intValue]==0 && ![g_recentWindowKeys containsObject:key])
-                [g_recentWindowKeys addObject:key];
-        }
-    }
-    for (NSDictionary *info in windows) {
-        if ([info[(id)kCGWindowOwnerPID] intValue]!=frontPID || [info[(id)kCGWindowLayer] intValue]!=0) continue;
-        NSString *key=keys[info[(id)kCGWindowNumber]];
-        if (key) { recordRecentWindow(key); break; }
-    }
-}
-
-static NSString *previousRecentWindow(NSArray<RingEntry *> *entries) {
-    for (NSUInteger i=1;i<g_recentWindowKeys.count;i++) {
-        NSString *key=g_recentWindowKeys[i];
-        for (RingEntry *entry in entries) if ([recentWindowKey(entry) isEqualToString:key]) return key;
-    }
-    return nil;
-}
-
-static RingEntry *windowEntryForQuickSwitch(RingEntry *source) {
-    if (!source) return nil;
-    RingEntry *window=[RingEntry new];
-    window.application=source.application;
-    window.windowID=source.windowID;
-    window.windowTitle=source.windowTitle;
-    window.windowBounds=source.windowBounds;
-    window.accessibilityWindowObject=source.accessibilityWindowObject;
-    window.spaceID=source.spaceID;
-    window.icon=source.application.icon;
-    // Vrati ceo prozor bez menjanja njegovog trenutnog Chrome/Finder taba.
-    return window;
-}
-
-static NSInteger previousWindowIndex(NSArray<RingEntry *> *entries,NSString *key) {
-    if (!key.length) return -1;
-    for (NSUInteger i=0;i<entries.count;i++) if ([recentWindowKey(entries[i]) isEqualToString:key]) return (NSInteger)i;
-    return -1;
-}
+// The grid fits many more cards on one screen than the ring.
+static NSUInteger ringPageLimit(void) { return gridLayoutOn() ? 60 : 10; }
 
 static NSArray<RingEntry *> *ringEntriesOnPage(NSArray<RingEntry *> *entries,NSUInteger page) {
-    const NSUInteger limit=10;
+    const NSUInteger limit=ringPageLimit();
     if (entries.count<=limit) return entries;
     NSUInteger pages=MAX((NSUInteger)1,(entries.count+limit-1)/limit);
     NSUInteger start=MIN(page,pages-1)*limit;
@@ -2270,7 +2335,7 @@ static NSArray<RingEntry *> *ringEntriesOnPage(NSArray<RingEntry *> *entries,NSU
 
 static void configureRingPage(NSArray<RingEntry *> *entries,NSUInteger page) {
     g_ringPageEntries=entries;
-    NSUInteger pages=MAX((NSUInteger)1,(entries.count+9)/10);
+    NSUInteger pages=MAX((NSUInteger)1,(entries.count+ringPageLimit()-1)/ringPageLimit());
     g_ringPage=MIN(page,pages-1);
     g_windowEntries=ringEntriesOnPage(entries,g_ringPage);
     atomic_store(&g_windowEntryCount,(int)g_windowEntries.count);
@@ -2288,27 +2353,29 @@ static void configureRingPage(NSArray<RingEntry *> *entries,NSUInteger page) {
         }
         g_ringPageLabel.hidden=pages<=1;
         g_ringPageLabel.frame=NSMakeRect(size.width/2-240,14,480,22);
-        g_ringPageLabel.stringValue=[NSString stringWithFormat:@"←   Prethodna      %lu / %lu      Sledeća   →",(unsigned long)g_ringPage+1,(unsigned long)pages];
+        g_ringPageLabel.stringValue=[NSString stringWithFormat:@"←   Previous      %lu / %lu      Next   →",(unsigned long)g_ringPage+1,(unsigned long)pages];
     }
 }
 
 static void changeRingPage(NSInteger direction) {
     if (!atomic_load(&g_gestureActive) || atomic_load(&g_gestureEnding) || !g_ringPageEntries.count) return;
-    NSInteger pages=(NSInteger)((g_ringPageEntries.count+9)/10);
+    NSInteger pages=(NSInteger)((g_ringPageEntries.count+ringPageLimit()-1)/ringPageLimit());
     NSInteger next=(NSInteger)g_ringPage+direction;
     if (next<0 || next>=pages) return;
     configureRingPage(g_ringPageEntries,(NSUInteger)next);
-    atomic_store(&g_quickTapEligible,false);
     g_selectedIndex=-1; g_pointerX=g_pointerY=0;
+    atomic_store(&g_gridReady,false);
     os_unfair_lock_lock(&g_selectionLock);
     g_pendingSelection=-1; g_pendingPointer=NSZeroPoint;
     os_unfair_lock_unlock(&g_selectionLock);
     g_ringView.entries=g_windowEntries;
     g_ringView.layoutEntries=nil;
     g_ringView.selectedIndex=-1;
+    [g_ringView prepareCardLayout];   // grid columns for the new page
+    if (gridLayoutOn()) snapGridCursor(0,(NSInteger)g_windowEntries.count);
     [g_ringView updateCardLayersAnimated:NO refreshContents:YES];
     [g_ringView updateHubAnimated:NO];
-    [g_ringView movePointerTo:NSZeroPoint];
+    [g_ringView movePointerTo:selectionPointer()];
     [g_ringView setNeedsDisplay:YES];
     diagnosticEvent(@"ring_page",@{@"page":@(g_ringPage+1),@"pages":@(pages)});
 }
@@ -2331,6 +2398,72 @@ static RingEntry *frontWindowEntry(NSArray<RingEntry *> *entries) {
     return nil;
 }
 
+// Prozori koji više ne postoje. CG spisak je trenutan; pun sken preko
+// Accessibility-ja i AppleScript-a kasni, pa prvi ulazak u meni ne čeka njega.
+static NSArray<RingEntry *> *entriesStillOpen(NSArray<RingEntry *> *entries) {
+    if (!entries.count) return entries;
+    CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
+                                                    kCGNullWindowID);
+    if (!windows) return entries;
+    NSMutableSet<NSNumber *> *liveIDs = [NSMutableSet set];
+    NSMutableSet<NSNumber *> *pidsWithUserWindow = [NSMutableSet set];
+    for (NSDictionary *info in (__bridge NSArray *)windows) {
+        if ([info[(id)kCGWindowLayer] intValue] != 0) continue;
+        NSNumber *windowID = info[(id)kCGWindowNumber];
+        if (windowID) [liveIDs addObject:windowID];
+        NSDictionary *bounds = info[(id)kCGWindowBounds];
+        if (![bounds isKindOfClass:NSDictionary.class]) continue;
+        NSString *title = info[(id)kCGWindowName];
+        BOOL titled = [title isKindOfClass:NSString.class] && title.length > 0;
+        BOOL onScreen = [info[(id)kCGWindowIsOnscreen] boolValue];
+        // Skriveni prozor bez naslova je pomoćna površina (Terminal, WhatsApp),
+        // ne razlog da kartica ostane. Stage Manager smanjuje pravi prozor.
+        BOOL tiny = [bounds[@"Width"] doubleValue] < 100 || [bounds[@"Height"] doubleValue] < 60;
+        if (tiny && !(onScreen && titled)) continue;
+        if (!titled && !onScreen) continue;
+        NSNumber *pid = info[(id)kCGWindowOwnerPID];
+        if (pid) [pidsWithUserWindow addObject:pid];
+    }
+    CFRelease(windows);
+
+    BOOL groupByApp = atomic_load(&g_settingCardGrouping) == CardGroupingApps;
+    NSMutableArray<RingEntry *> *open = [NSMutableArray arrayWithCapacity:entries.count];
+    for (RingEntry *entry in entries) {
+        if (entry.isShortcut || entry.isSettings) { [open addObject:entry]; continue; }
+        NSRunningApplication *app = entry.application;
+        if (!app || app.isTerminated) continue;
+        pid_t pid = app.processIdentifier;
+        if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) continue;
+        BOOL chrome = [app.bundleIdentifier isEqualToString:@"com.google.Chrome"];
+        if (groupByApp && !chrome) {
+            if ([pidsWithUserWindow containsObject:@(pid)]) [open addObject:entry];
+            continue;
+        }
+        if (entry.windowID != kCGNullWindowID) {
+            if ([liveIDs containsObject:@(entry.windowID)]) [open addObject:entry];
+            continue;
+        }
+        if ([pidsWithUserWindow containsObject:@(pid)]) [open addObject:entry];
+    }
+    return open.count == entries.count ? entries : open;
+}
+
+static NSArray<RingEntry *> *entriesWithoutClosedChromeTabs(NSArray<RingEntry *> *entries);
+
+static void dropClosedWindowsFromCache(void) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ dropClosedWindowsFromCache(); });
+        return;
+    }
+    if (atomic_load(&g_gestureActive) || atomic_load(&g_ringOverlayVisible)) return;
+    NSArray<RingEntry *> *open = entriesStillOpen(g_windowEntries);
+    if (open == g_windowEntries) return;
+    diagnosticEvent(@"closed_windows_dropped", @{@"before":@(g_windowEntries.count), @"after":@(open.count)});
+    g_windowEntries = open;
+    atomic_store(&g_windowEntryCount, (int)open.count);
+    if (g_ringView) g_ringView.entries = open;
+}
+
 static void showRing(uint64_t generation) {
     if (generation != atomic_load(&g_gestureGeneration) || !atomic_load(&g_gestureActive)) return;
     refreshSystemGestureConflicts();
@@ -2340,8 +2473,30 @@ static void showRing(uint64_t generation) {
         return;
     }
     if (atomic_load(&g_ringShownGeneration) == generation) return;
-    updateRecentWindowHistory();
-    g_quickTapWindowKey=previousRecentWindow(g_windowEntries);
+    // Upit za tabove je krenuo kad je tab uništen. Prvi kadar čeka njega,
+    // najviše kratko, da se zatvoren tab uopšte ne nacrta.
+    if (atomic_load(&g_chromeConfirmBlocksMenu) && atomic_load(&g_chromeConfirmInFlight) &&
+        g_ringWaitGeneration != generation) {
+        BOOL hasChromeTabs = NO;
+        for (RingEntry *entry in g_windowEntries) if (entry.chromeTabID.length) { hasChromeTabs = YES; break; }
+        if (hasChromeTabs) {
+            g_ringWaitGeneration = generation;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (g_ringWaitGeneration == generation && atomic_load(&g_gestureGeneration) == generation &&
+                    atomic_load(&g_gestureActive) && atomic_load(&g_ringShownGeneration) != generation)
+                    showRing(generation);
+            });
+            return;
+        }
+    }
+    g_ringWaitGeneration = 0;
+    NSArray<RingEntry *> *openEntries = entriesWithoutClosedChromeTabs(entriesStillOpen(g_windowEntries));
+    if (openEntries != g_windowEntries) {
+        diagnosticEvent(@"menu_dropped_closed", @{@"before":@(g_windowEntries.count), @"after":@(openEntries.count)});
+        g_windowEntries = openEntries;
+        atomic_store(&g_windowEntryCount, (int)openEntries.count);
+    }
     NSScreen *screen = nil;
     (void)appKitPointFromQuartz(g_cursorAtGestureStart, &screen); // Cursor chooses the display only.
     ensurePanel(screen);
@@ -2354,7 +2509,7 @@ static void showRing(uint64_t generation) {
     g_windowEntries=entriesWithPersistentShortcuts(g_windowEntries);
     atomic_store(&g_windowEntryCount,(int)g_windowEntries.count);
     g_standardRingEntries=g_windowEntries;
-    g_commandShortcutMode=NO;
+    g_shortcutSectionMode=NO;
     atomic_store(&g_pendingPageStep,0);
     configureRingPage(g_standardRingEntries,0);
     CGFloat width = NSWidth(g_ringView.bounds), height = NSHeight(g_ringView.bounds);
@@ -2365,13 +2520,20 @@ static void showRing(uint64_t generation) {
     g_ringView.anchorPoint = anchor;
     g_ringView.layoutEntries = nil;
     [g_ringView prepareCardLayout];
+    if (gridLayoutOn()) {
+        // Like Alt-Tab, the grid starts on the window in front.
+        RingEntry *front = frontWindowEntry(g_windowEntries);
+        NSUInteger index = front ? [g_windowEntries indexOfObjectIdenticalTo:front] : NSNotFound;
+        snapGridCursor(index == NSNotFound ? 0 : (NSInteger)index, (NSInteger)g_windowEntries.count);
+    }
     [g_ringView resetSelectionVisuals];
-    [g_ringView movePointerTo:NSZeroPoint];
+    [g_ringView movePointerTo:selectionPointer()];
     [g_panel setFrame:screen.frame display:NO];
     // The same window-server blur stays active before and after the screenshot
     // panel fades in behind this one.
     int blurRadius = atomic_load(&g_settingBlurRadius);
-    BOOL captureBackdrop = atomic_load(&g_settingBackdropZoom) > 0 && CGPreflightScreenCaptureAccess();
+    BOOL captureBackdrop = atomic_load(&g_settingThumbnails) &&
+        atomic_load(&g_settingBackdropZoom) > 0 && CGPreflightScreenCaptureAccess();
     setPanelBlur(blurRadius);
     NSColor *backdrop = g_backdropColor ?: [NSColor colorWithSRGBRed:0.02 green:0.02 blue:0.02 alpha:1];
     [CATransaction begin];
@@ -2398,11 +2560,10 @@ static void showRing(uint64_t generation) {
         });
     }
     if (shortcutSectionWanted(atomic_load(&g_settingShortcutTrigger),
-                              (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState)&kCGEventFlagMaskCommand)!=0,
                               atomic_load(&g_fourFingerShortcutHeld)))
-        setCommandShortcutMode(YES);
-    pollCommandShortcuts(generation);
-    diagnosticEvent(@"menu_open",@{@"entries":@(g_windowEntries.count),@"cmd":@(g_commandShortcutMode),
+        setShortcutSectionMode(YES);
+    pollShortcutSection(generation);
+    diagnosticEvent(@"menu_open",@{@"entries":@(g_windowEntries.count),@"shortcuts":@(g_shortcutSectionMode),
                                     @"cards":diagnosticCardList(g_windowEntries)});
     fprintf(stderr, "[ring] overlay shown at screen center; %lu entries\n", (unsigned long)g_windowEntries.count);
 
@@ -2743,141 +2904,25 @@ static void raiseWindowForEntry(RingEntry *entry, uint64_t generation) {
     if (tryRaisingWindowForEntry(entry, generation, attempts)) checkActivation(entry, generation, attempts);
 }
 
-typedef AXError (*WindowAttributeReader)(AXUIElementRef,CFStringRef,CFTypeRef *);
-typedef AXError (*WindowAttributeWriter)(AXUIElementRef,CFStringRef,CFTypeRef);
-typedef AXError (*WindowActionPerformer)(AXUIElementRef,CFStringRef);
-
-// Proveri stvarno stanje umesto oslanjanja samo na povratnu vrednost zahteva.
-static AXError minimizeWindow(AXUIElementRef window,WindowAttributeReader read,WindowAttributeWriter writeAttribute,WindowActionPerformer performAction) {
-    CFTypeRef value=NULL;
-    AXError result=read(window,kAXMinimizedAttribute,&value);
-    BOOL minimized=result==kAXErrorSuccess && value && CFEqual(value,kCFBooleanTrue);
-    if (value) CFRelease(value);
-    if (minimized) return kAXErrorSuccess;
-    result=writeAttribute(window,kAXMinimizedAttribute,kCFBooleanTrue);
-    AXError writeResult=result;
-    value=NULL;
-    result=read(window,kAXMinimizedAttribute,&value);
-    minimized=result==kAXErrorSuccess && value && CFEqual(value,kCFBooleanTrue);
-    if (value) CFRelease(value);
-    if (minimized) return kAXErrorSuccess;
-    // Neke aplikacije podržavaju dugme, ali odbijaju direktan upis AXMinimized.
-    CFTypeRef button=NULL;
-    AXError buttonResult=read(window,kAXMinimizeButtonAttribute,&button);
-    if (buttonResult==kAXErrorSuccess && button) {
-        AXError pressResult=performAction((AXUIElementRef)button,kAXPressAction);
-        CFRelease(button);
-        if (pressResult!=kAXErrorSuccess) return pressResult;
-        value=NULL;
-        result=read(window,kAXMinimizedAttribute,&value);
-        minimized=result==kAXErrorSuccess && value && CFEqual(value,kCFBooleanTrue);
-        if (value) CFRelease(value);
-        return minimized ? kAXErrorSuccess : (result==kAXErrorSuccess ? kAXErrorCannotComplete : result);
-    }
-    if (button) CFRelease(button);
-    return writeResult!=kAXErrorSuccess ? writeResult : (result==kAXErrorSuccess ? kAXErrorCannotComplete : result);
-}
-
-#pragma mark - Minimize all windows
-
-// Status dozvole dopuni stvarnim AX zahtevom, bez menjanja sistemskih dozvola.
-static BOOL windowAccessAllowsMinimizing(BOOL trusted,AXError probe) {
-    return trusted || probe==kAXErrorSuccess;
-}
-
-static BOOL canAccessOtherApplicationWindows(void) {
-    BOOL trusted=AXIsProcessTrusted();
-    if (trusted) return YES;
-    NSMutableArray<NSRunningApplication *> *candidates=[NSMutableArray array];
-    NSRunningApplication *front=NSWorkspace.sharedWorkspace.frontmostApplication;
-    if (front && front.processIdentifier!=getpid()) [candidates addObject:front];
-    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.finder"])
-        if (![candidates containsObject:app]) [candidates addObject:app];
-    for (NSRunningApplication *app in candidates) {
-        AXUIElementRef element=AXUIElementCreateApplication(app.processIdentifier);
-        AXUIElementSetMessagingTimeout(element,0.4);
-        CFTypeRef windows=NULL;
-        AXError result=AXUIElementCopyAttributeValue(element,kAXWindowsAttribute,&windows);
-        BOOL valid=windows && CFGetTypeID(windows)==CFArrayGetTypeID();
-        diagnosticEvent(@"accessibility_probe",@{@"trusted":@(trusted),@"app":app.bundleIdentifier ?: @"",
-            @"error":@(result),@"validWindows":@(valid)});
-        if (windows) CFRelease(windows);
-        CFRelease(element);
-        if (valid && windowAccessAllowsMinimizing(trusted,result)) return YES;
-    }
-    return NO;
-}
-
-static _Atomic(bool) g_minimizingAllWindows=false;
-static void minimizeAllWindows(void) {
-    if (!canAccessOtherApplicationWindows()) {
-        diagnosticEvent(@"minimize_all_blocked",@{@"reason":@"accessibility_permission"});
-        NSAlert *alert=[NSAlert new];
-        alert.messageText=@"macOS ne dozvoljava pristup prozorima";
-        NSString *permissionName=NSProcessInfo.processInfo.operatingSystemVersion.majorVersion>=27 ? @"Device Control and Data Access" : @"Accessibility";
-        alert.informativeText=[NSString stringWithFormat:@"Otvori System Settings > Privacy & Security > %@ i proveri Touchpad Switcher. Ako je već uključen, isključi ga pa ponovo uključi, zatim ponovo pokreni aplikaciju. Ako to ne pomogne, ukloni samo njen unos i dodaj Touchpad Switcher iz foldera Applications.",permissionName];
-        [alert addButtonWithTitle:@"Otvori podešavanja"];
-        [alert addButtonWithTitle:@"U redu"];
-        if ([alert runModal]==NSAlertFirstButtonReturn)
-            [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+// The macOS apps view (opened by Apps.app, drawn by Siri AI) closes only when
+// another app becomes active. Picking a window of the app that is already in
+// front would leave it open, so this app takes focus for a moment first.
+static void dismissAppsView(void) {
+    NSArray *owners=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.campo"];
+    if (!owners.count) return;
+    pid_t pid=((NSRunningApplication *)owners.firstObject).processIdentifier;
+    NSArray *windows=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,kCGNullWindowID));
+    for (NSDictionary *info in windows) {
+        if ([info[(id)kCGWindowOwnerPID] intValue]!=pid || [info[(id)kCGWindowLayer] intValue]<=0) continue;
+        diagnosticEvent(@"apps_view_dismissed",nil);
+        activateSelf();
         return;
     }
-    if (atomic_exchange(&g_minimizingAllWindows,true)) return;
-    NSArray *applications=[NSWorkspace.sharedWorkspace.runningApplications copy];
-    __block _Atomic(unsigned) minimized=0,failed=0;
-    dispatch_group_t group=dispatch_group_create();
-    diagnosticEvent(@"minimize_all_start",nil);
-    // Ne čekaj animaciju jedne aplikacije pre slanja zahteva drugima.
-    for (NSRunningApplication *app in applications) {
-        if (app.isTerminated || app.processIdentifier==getpid() ||
-            app.activationPolicy==NSApplicationActivationPolicyProhibited) continue;
-        dispatch_group_async(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            @autoreleasepool {
-                AXUIElementRef element=AXUIElementCreateApplication(app.processIdentifier);
-                AXUIElementSetMessagingTimeout(element,0.4);
-                CFTypeRef windows=NULL;
-                AXError enumeration=AXUIElementCopyAttributeValue(element,kAXWindowsAttribute,&windows);
-                diagnosticEvent(@"minimize_enumeration",@{@"app":app.bundleIdentifier ?: @"",@"error":@(enumeration),
-                    @"windows":@(windows && CFGetTypeID(windows)==CFArrayGetTypeID() ? CFArrayGetCount(windows) : 0)});
-                if (enumeration==kAXErrorSuccess && windows && CFGetTypeID(windows)==CFArrayGetTypeID()) {
-                    for (id item in (__bridge NSArray *)windows) {
-                        AXUIElementRef window=(__bridge AXUIElementRef)item;
-                        AXUIElementSetMessagingTimeout(window,0.4);
-                        CFTypeRef fullscreen=NULL;
-                        AXUIElementCopyAttributeValue(window,CFSTR("AXFullScreen"),&fullscreen);
-                        if (fullscreen && CFEqual(fullscreen,kCFBooleanTrue)) {
-                            AXError exitResult=AXUIElementSetAttributeValue(window,CFSTR("AXFullScreen"),kCFBooleanFalse);
-                            diagnosticEvent(@"minimize_exit_fullscreen",@{@"app":app.bundleIdentifier ?: @"",@"error":@(exitResult)});
-                            if (exitResult==kAXErrorSuccess) usleep(250000);
-                        }
-                        if (fullscreen) CFRelease(fullscreen);
-                        AXError result=minimizeWindow(window,AXUIElementCopyAttributeValue,AXUIElementSetAttributeValue,AXUIElementPerformAction);
-                        for (int retry=0;result==kAXErrorCannotComplete && retry<2;retry++) {
-                            usleep(150000);
-                            result=minimizeWindow(window,AXUIElementCopyAttributeValue,AXUIElementSetAttributeValue,AXUIElementPerformAction);
-                        }
-                        if (result==kAXErrorSuccess) atomic_fetch_add(&minimized,1);
-                        else atomic_fetch_add(&failed,1);
-                        diagnosticEvent(@"minimize_window",@{@"app":app.bundleIdentifier ?: @"",@"success":@(result==kAXErrorSuccess),@"error":@(result)});
-                    }
-                } else if (enumeration!=kAXErrorSuccess) {
-                    atomic_fetch_add(&failed,1);
-                }
-                if (windows) CFRelease(windows);
-                CFRelease(element);
-            }
-        });
-    }
-    [NSApp hide:nil]; // Sakrij i sopstveni panel podešavanja.
-    dispatch_group_notify(group,dispatch_get_main_queue(), ^{
-        atomic_store(&g_minimizingAllWindows,false);
-        diagnosticEvent(@"minimize_all_done",@{@"minimized":@(atomic_load(&minimized)),@"failed":@(atomic_load(&failed))});
-    });
 }
 
 static NSArray<RingEntry *> *shortcutEntriesForMask(unsigned mask) {
     NSMutableArray *entries=[NSMutableArray array];
-    NSArray *names=@[@"Downloads",@"Desktop",@"Documents",@"Novi Chrome tab",@"Novi YouTube tab",@"Spusti sve prozore"];
+    NSArray *names=@[@"Downloads",@"Desktop",@"Documents",@"New Chrome tab",@"New YouTube tab",@"Apps",@"Settings"];
     NSArray *folders=@[@"Downloads",@"Desktop",@"Documents"];
     for (NSUInteger i=0;i<names.count;i++) {
         if (!(mask&(1u<<i))) continue;
@@ -2888,9 +2933,16 @@ static NSArray<RingEntry *> *shortcutEntriesForMask(unsigned mask) {
             entry.folderPath=[NSHomeDirectory() stringByAppendingPathComponent:folders[i]];
             entry.icon=[NSWorkspace.sharedWorkspace iconForFile:entry.folderPath];
         } else if (i==5) {
-            entry.minimizesAllWindows=YES;
-            NSImage *symbol=[NSImage imageWithSystemSymbolName:@"arrow.down.right.and.arrow.up.left" accessibilityDescription:@"Spusti sve prozore"];
-            entry.icon=[symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.systemBlueColor]]];
+            // The macOS apps view (Launchpad on older systems).
+            NSString *apps=@"/System/Applications/Apps.app";
+            if (![NSFileManager.defaultManager fileExistsAtPath:apps]) apps=@"/System/Applications/Launchpad.app";
+            if (![NSFileManager.defaultManager fileExistsAtPath:apps]) continue;
+            entry.folderPath=apps;
+            entry.icon=[NSWorkspace.sharedWorkspace iconForFile:apps];
+        } else if (i==6) {
+            entry.isSettings=YES;   // picking it opens this app's settings
+            entry.icon=NSApp.applicationIconImage ?:
+                [NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:@"Settings"];
         } else {
             entry.opensNewChromeTab=YES;
             if (i==4) entry.tabURL=@"https://www.youtube.com/";
@@ -2912,7 +2964,7 @@ static NSArray<RingEntry *> *shortcutEntriesForMask(unsigned mask) {
     return entries;
 }
 
-static NSArray<RingEntry *> *commandShortcutEntries(void) {
+static NSArray<RingEntry *> *shortcutSectionEntries(void) {
     return shortcutEntriesForMask(atomic_load(&g_shortcutMask));
 }
 
@@ -2928,16 +2980,16 @@ static NSString *newChromeTabScript(RingEntry *entry) {
     return [NSString stringWithFormat:@"tell application \"Google Chrome\"\nif (count of windows) is 0 then\nmake new window\nset URL of active tab of front window to \"%@\"\nelse\nmake new tab at end of tabs of front window with properties {URL:\"%@\"}\nend if\nset active tab index of front window to count of tabs of front window\nactivate\nreturn \"ok\"\nend tell",url,url];
 }
 
-static void setCommandShortcutMode(BOOL enabled) {
-    if (atomic_load(&g_gestureEnding) || g_commandShortcutMode==enabled || !g_standardRingEntries) return;
-    NSArray *entries=enabled ? commandShortcutEntries() : g_standardRingEntries;
+static void setShortcutSectionMode(BOOL enabled) {
+    if (atomic_load(&g_gestureEnding) || g_shortcutSectionMode==enabled || !g_standardRingEntries) return;
+    NSArray *entries=enabled ? shortcutSectionEntries() : g_standardRingEntries;
     if (enabled && !entries.count) return;
-    g_commandShortcutMode=enabled;
-    if (enabled) atomic_store(&g_quickTapEligible,false);
-    diagnosticEvent(@"cmd_mode",@{@"enabled":@(enabled),@"entries":@(entries.count)});
+    g_shortcutSectionMode=enabled;
+    diagnosticEvent(@"shortcut_mode",@{@"enabled":@(enabled),@"entries":@(entries.count)});
     configureRingPage(entries,0);
     entries=g_windowEntries;
     g_pointerX=g_pointerY=0;
+    atomic_store(&g_gridReady,false);
     g_selectedIndex=-1;
     os_unfair_lock_lock(&g_selectionLock);
     g_pendingSelection=-1;
@@ -2946,25 +2998,29 @@ static void setCommandShortcutMode(BOOL enabled) {
     g_ringView.entries=entries;
     g_ringView.layoutEntries=nil;
     g_ringView.selectedIndex=-1;
+    [g_ringView prepareCardLayout];
+    if (gridLayoutOn()) {
+        // The grid needs a starting cell, or finger motion selects nothing:
+        // shortcuts start on the first one, windows on the window in front.
+        RingEntry *front=enabled ? nil : frontWindowEntry(entries);
+        NSUInteger index=front ? [entries indexOfObjectIdenticalTo:front] : NSNotFound;
+        snapGridCursor(index==NSNotFound ? 0 : (NSInteger)index,(NSInteger)entries.count);
+    }
     [g_ringView updateCardLayersAnimated:NO refreshContents:YES];
     [g_ringView updateHubAnimated:NO];
-    [g_ringView movePointerTo:NSZeroPoint];
+    [g_ringView movePointerTo:selectionPointer()];
     [g_ringView setNeedsDisplay:YES];
 }
 
 #pragma mark - Shortcut section and selection
 
-// Rezervna provera Cmd-a radi i kada sistemski event tap nije dostupan.
-static BOOL shortcutSectionWanted(int trigger, BOOL commandHeld, BOOL fourFingersHeld) {
-    if (trigger==ShortcutTriggerCommand) return commandHeld;
-    if (trigger==ShortcutTriggerFourFingers) return fourFingersHeld;
-    if (trigger==ShortcutTriggerBoth) return commandHeld || fourFingersHeld;
-    return NO;
+static BOOL shortcutSectionWanted(int trigger, BOOL fourFingersHeld) {
+    return trigger==ShortcutTriggerFourFingers && fourFingersHeld;
 }
 
 // Četiri prsta gase otvoren meni samo kada ne otvaraju poseban meni prečica.
 static BOOL fourFingersCancelOpenMenu(int trigger) {
-    return trigger!=ShortcutTriggerFourFingers && trigger!=ShortcutTriggerBoth;
+    return trigger!=ShortcutTriggerFourFingers;
 }
 
 static void releaseFourFingerShortcutHold(void) {
@@ -2979,12 +3035,11 @@ static void releaseFourFingerShortcutHold(void) {
 
 void applyShortcutSection(void) {
     if (!atomic_load(&g_gestureActive) || atomic_load(&g_gestureEnding) || !g_standardRingEntries) return;
-    BOOL command=(CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState)&kCGEventFlagMaskCommand)!=0;
-    setCommandShortcutMode(shortcutSectionWanted(atomic_load(&g_settingShortcutTrigger), command,
+    setShortcutSectionMode(shortcutSectionWanted(atomic_load(&g_settingShortcutTrigger),
                                                  atomic_load(&g_fourFingerShortcutHeld)));
 }
 
-static void pollCommandShortcuts(uint64_t generation) {
+static void pollShortcutSection(uint64_t generation) {
     if (generation!=atomic_load(&g_gestureGeneration) ||
         !atomic_load(&g_gestureActive) || atomic_load(&g_gestureEnding)) return;
     applyShortcutSection();
@@ -3001,7 +3056,7 @@ static void pollCommandShortcuts(uint64_t generation) {
     }
     wasLeft=left; wasRight=right;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
-        pollCommandShortcuts(generation);
+        pollShortcutSection(generation);
     });
 }
 
@@ -3061,69 +3116,6 @@ static void restoreCursorAfterGesture(void) {
 
 #pragma mark - Pick zoom (ring_zoom.m)
 
-// The window's own picture shows this card only when the card is the window
-// itself or the tab already shown in it.
-static BOOL entryMatchesWindowPicture(RingEntry *entry) {
-    return entry && !entry.isShortcut && !entry.isSettings && entry.application &&
-           entry.windowID != kCGNullWindowID && (!entry.isTab || entry.isSelectedTab);
-}
-
-// Prepares a sharp picture of the card the fingers rest on: the larger copy
-// kept with its thumbnail and, when the window shows this card, a live one.
-static void prepareZoomPicture(RingEntry *entry) {
-    if (!entry || !RingZoomAllowed(atomic_load(&g_settingPickZoom))) { RingZoomCancelPicture(); return; }
-    BOOL live = entryMatchesWindowPicture(entry);
-    BOOL (^stillValid)(void) = nil;
-    if (live && entry.isTab) {
-        // Loading hidden Chrome tabs switches tabs in covered windows; a
-        // picture of another tab must not stand in for this one.
-        pid_t pid = entry.application.processIdentifier;
-        NSString *chromeWindowID = [entry.chromeWindowID copy];
-        NSString *chromeTabID = [entry.chromeTabID copy];
-        stillValid = ^BOOL {
-            return !atomic_load(&g_chromePrefetchActive) &&
-                   [chromeActiveTab(pid, chromeWindowID, NULL) isEqualToString:chromeTabID];
-        };
-    }
-    if (!atomic_load(&g_settingThumbnails)) return;
-    RingZoomPreparePicture(entry, RingZoomLargeImageForThumbnail(entry.thumbnailData) ?: entry.thumbnailData,
-                           live ? entry.windowID : kCGNullWindowID, g_panel.backingScaleFactor ?: 2.0, stillValid);
-}
-
-// Starts the zoom for a picked window card. Must run before the menu and its
-// pictures go away. Returns whether it plays.
-static BOOL zoomPickedCard(RingEntry *picked) {
-    if (!picked || picked.isShortcut || picked.isSettings || !picked.application) return NO;
-    if (!RingZoomAllowed(atomic_load(&g_settingPickZoom))) return NO;
-    if (windowIsOnAnotherSpace(picked.windowID, picked.spaceID)) return NO;
-    if (picked.isTab && picked.isSelectedTab) {
-        diagnosticEvent(@"zoom_skipped",@{@"reason":@"same_tab",@"entry":diagnosticEntry(picked)});
-        return NO;
-    }
-    if (!picked.isTab && RingZoomWindowIsFrontmostOnDisplay(picked.windowID)) {
-        diagnosticEvent(@"zoom_skipped",@{@"reason":@"already_frontmost",@"entry":diagnosticEntry(picked)});
-        return NO;
-    }
-    NSRect from = [g_ringView thumbnailScreenRectForEntry:picked];
-    NSRect to = RingZoomVisibleWindowFrame(picked.windowID);
-    if (NSIsEmptyRect(from) || NSIsEmptyRect(to)) return NO;
-    CGImageRef image = RingZoomCopyPicture(picked);
-    if (!image) image = RingZoomCopyDecodedImage(
-        [resolvedThumbnail(picked) CGImageForProposedRect:NULL context:nil hints:nil]);
-    // A tab that is not shown yet: wait until Chrome switches to it.
-    BOOL (^tabShown)(void) = nil;
-    if (picked.isTab && !picked.isSelectedTab && picked.chromeTabID.length) {
-        pid_t pid = picked.application.processIdentifier;
-        NSString *chromeWindowID = [picked.chromeWindowID copy];
-        NSString *chromeTabID = [picked.chromeTabID copy];
-        tabShown = ^BOOL { return [chromeActiveTab(pid, chromeWindowID, NULL) isEqualToString:chromeTabID]; };
-    }
-    BOOL started = RingZoomStart(image, from, to, picked.windowID, tabShown);
-    if (image) CGImageRelease(image);
-    if (started) diagnosticEvent(@"zoom_started",@{@"entry":diagnosticEntry(picked)});
-    return started;
-}
-
 #pragma mark - Test hooks
 
 // Test hook, on only with `defaults write com.milev.touchpad-switcher
@@ -3137,6 +3129,7 @@ static void runTestPick(NSString *title, double holdSeconds) {
     g_pointerX = 0.0;
     g_pointerY = 0.0;
     g_selectedIndex = -1;
+    atomic_store(&g_gridReady, false);
     CGEventRef now = CGEventCreate(NULL);
     g_cursorAtGestureStart = now ? CGEventGetLocation(now) : CGPointZero;
     if (now) CFRelease(now);
@@ -3194,15 +3187,8 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
     if (generation != atomic_load(&g_gestureGeneration)) return;
     // Hidden Chrome tabs shown for their pictures are put back, except in the
     // window of the card being picked.
-    BOOL quickPrevious=selection==kQuickPreviousSelection;
-    if (quickPrevious) {
-        selection=previousWindowIndex(g_standardRingEntries ?: g_windowEntries,g_quickTapWindowKey);
-        diagnosticEvent(@"quick_previous_window",@{@"selection":@(selection),@"target":g_quickTapWindowKey ?: @""});
-    }
-    NSArray *pickEntries=quickPrevious ? (g_standardRingEntries ?: g_windowEntries) : g_windowEntries;
-    RingEntry *picked = selection >= 0 && selection < (NSInteger)pickEntries.count
-        ? pickEntries[(NSUInteger)selection] : nil;
-    if (quickPrevious) picked=windowEntryForQuickSwitch(picked);
+    RingEntry *picked = selection >= 0 && selection < (NSInteger)g_windowEntries.count
+        ? g_windowEntries[(NSUInteger)selection] : nil;
     if (g_standardRingEntries) {
         NSMutableArray<RingEntry *> *restored = [g_standardRingEntries mutableCopy];
         if (g_currentRingEntry && [restored indexOfObjectIdenticalTo:g_currentRingEntry] == NSNotFound)
@@ -3210,16 +3196,13 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
         g_windowEntries=restored;
         atomic_store(&g_windowEntryCount,(int)g_windowEntries.count);
         g_standardRingEntries=nil;
-        g_commandShortcutMode=NO;
+        g_shortcutSectionMode=NO;
         atomic_store(&g_fourFingerShortcutHeld, false);
         atomic_store(&g_fourFingerReleaseCandidateNanos, 0);
     }
     diagnosticEvent(@"menu_close",@{@"selection":@(selection),@"picked":diagnosticEntry(picked)});
     atomic_store(&g_gestureActive, false);
     atomic_store(&g_gestureEnding, false);
-    // Read the card's place before the menu and its pictures go away.
-    BOOL zooming = zoomPickedCard(picked);
-    RingZoomForgetPicture();
     void (^hideMenu)(void) = ^{
         if (g_panel) [g_panel orderOut:nil];
         if (g_snapshotPanel) [g_snapshotPanel orderOut:nil];
@@ -3231,41 +3214,22 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
         g_magnifiedBackdrop.hidden = YES;
         g_magnifiedBackdrop.opacity = 0;
     };
-    if (zooming) {
-        // The menu fades while the picked card grows out of it, instead of
-        // vanishing behind it. A new gesture during the fade takes over.
-        g_panel.ignoresMouseEvents = YES;
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-            context.duration = 0.2;
-            context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-            g_panel.animator.alphaValue = 0.0;
-            g_snapshotPanel.animator.alphaValue = 0.0;
-        } completionHandler:^{
-            if (atomic_load(&g_ringShownGeneration) == generation && !atomic_load(&g_ringOverlayVisible)) hideMenu();
-        }];
-    } else hideMenu();
+    hideMenu();
     atomic_store(&g_ringOverlayVisible, false);
     showSystemCursorAfterGesture();
     restoreCursorAfterGesture();
     releaseDecodedThumbnails();
     g_ringView.currentEntry = nil;
     g_currentRingEntry = nil;
-    // Changes that happened while the ring was open were not applied. The scan
-    // and the thumbnail captures it starts wait until the zoom is over.
-    if (zooming) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            scanWindowsNow();
-        });
-    } else scanWindowsNow();
+    // Changes that happened while the ring was open were not applied.
+    scanWindowsNow();
     if (!picked) return;
     RingEntry *entry=picked;
+    // A pick from the ring closes the macOS apps view, unless the pick is that view.
+    if (![entry.folderPath hasSuffix:@"/Apps.app"]) dismissAppsView();
     if (entry.isSettings) { raiseSettingsWindow(); return; }
     if (entry.isShortcut) {
-        if (entry.minimizesAllWindows) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,80*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
-                if (generation==atomic_load(&g_gestureGeneration) && !atomic_load(&g_gestureActive)) minimizeAllWindows();
-            });
-        } else if (entry.opensNewChromeTab) {
+        if (entry.opensNewChromeTab) {
             dispatch_async(g_windowActivationQueue, ^{
                 runChromeScript(newChromeTabScript(entry));
             });
@@ -3275,13 +3239,7 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
     if (!entry.application || entry.application.isTerminated) {
         return;
     }
-    recordRecentWindow(recentWindowKey(entry));
-    playRingSound(g_activateSound);
-    // Tell the media rules right away, before Chrome even switches, so the
-    // video starts without waiting for a tab check.
-    if (entry.isTab && entry.chromeWindowID.length) {
-        RingMediaTabSwitchedByRing(entry.chromeWindowID, entry.chromeTabID);
-    }
+    yieldSettingsFocus();
     // Activate first, from the main thread, as before: a background app may
     // not bring another app forward otherwise. A window on another desktop
     // must not take this path: it switches to the app's window here, and the
@@ -3349,7 +3307,7 @@ static NSString *cardLabelText(RingEntry *entry) {
     }
     // With one card per app, the app name says it all.
     if (atomic_load(&g_settingCardGrouping) == CardGroupingApps) {
-        return entry.application.localizedName ?: @"Aplikacija";
+        return entry.application.localizedName ?: @"App";
     }
     if (entry.folderPath.length) return entry.folderPath;
     NSString *title = entry.tabTitle.length ? entry.tabTitle : (entry.windowTitle ?: @"");
@@ -3368,10 +3326,9 @@ static NSString *cardLabelText(RingEntry *entry) {
 // Ikonica bez podloge, centrirana preko donje ivice snimka.
 static CGFloat drawCardBadgeIcon(RingEntry *entry, NSRect cardRect) {
     NSImage *icon = nil;
-    if ([entry.application.bundleIdentifier isEqualToString:@"com.google.Chrome"] && atomic_load(&g_settingShowSiteIcons)) {
-        icon = RingFaviconForURL(entry.tabURL) ?: entry.icon;
-    } else if (atomic_load(&g_settingShowAppIcons)) {
-        icon = entry.icon;
+    if (atomic_load(&g_settingShowAppIcons)) {
+        BOOL chrome = [entry.application.bundleIdentifier isEqualToString:@"com.google.Chrome"];
+        icon = chrome ? (RingFaviconForURL(entry.tabURL) ?: entry.icon) : entry.icon;
     }
     if (!icon) return 0;
     // No backing plate; a soft shadow keeps it readable on light pictures.
@@ -3553,6 +3510,7 @@ static NSString *tabThumbnailKey(RingEntry *entry) {
 }
 
 static void populateThumbnailsFromCache(NSArray<RingEntry *> *entries) {
+    if (!atomic_load(&g_settingThumbnails)) return;
     @synchronized ([NSMutableDictionary class]) {
     for (RingEntry *entry in entries) {
         if (entry.isTab) {
@@ -3643,8 +3601,97 @@ NSArray<RingEntry *> *reconcileChromeEntries(NSArray<RingEntry *> *entries, NSSe
     return result.count==entries.count ? entries : result;
 }
 
+static NSArray<RingEntry *> *entriesWithoutClosedChromeTabs(NSArray<RingEntry *> *entries) {
+    if (!g_confirmedClosedChromeTabs.count) return entries;
+    NSIndexSet *remaining = [entries indexesOfObjectsPassingTest:^BOOL(RingEntry *entry, NSUInteger idx, BOOL *stop) {
+        (void)idx; (void)stop;
+        return !entry.chromeTabID.length || !entry.chromeWindowID.length ||
+            ![g_confirmedClosedChromeTabs containsObject:tabThumbnailKey(entry)];
+    }];
+    return remaining.count == entries.count ? entries : [entries objectsAtIndexes:remaining];
+}
+
+static void applyLiveChromeTabs(NSSet<NSString *> *live, NSArray<RingEntry *> *snapshot) {
+    if (!live) return;
+    // Odsustvo potvrđuje zatvaranje samo taba koji je postojao pre upita.
+    // Nov tab/prozor ne sme da nestane zbog ranijeg spiska otvorenih tabova.
+    NSMutableSet<NSString *> *closed = [NSMutableSet set];
+    for (RingEntry *entry in snapshot) {
+        if (chromeTabMembership(entry, live) == 0) [closed addObject:tabThumbnailKey(entry)];
+    }
+    g_confirmedClosedChromeTabs = closed;
+    g_confirmedChromeAt = NSProcessInfo.processInfo.systemUptime;
+    NSArray<RingEntry *> *before = g_standardRingEntries ?: g_windowEntries;
+    NSArray<RingEntry *> *clean = entriesWithoutClosedChromeTabs(before);
+    if (clean == before) return;
+    diagnosticEvent(@"closed_tabs_dropped", @{@"before":@(before.count), @"after":@(clean.count),
+        @"menu":@(atomic_load(&g_gestureActive))});
+    BOOL menuOpen = atomic_load(&g_gestureActive) && !atomic_load(&g_gestureEnding) &&
+        atomic_load(&g_ringShownGeneration) == atomic_load(&g_gestureGeneration) && !g_shortcutSectionMode;
+    if (!menuOpen) {
+        if (!atomic_load(&g_gestureActive) && !g_standardRingEntries) {
+            g_windowEntries = clean;
+            atomic_store(&g_windowEntryCount, (int)clean.count);
+        }
+        return;
+    }
+    RingEntry *selected = g_selectedIndex >= 0 && g_selectedIndex < (NSInteger)g_windowEntries.count
+        ? g_windowEntries[g_selectedIndex] : nil;
+    g_standardRingEntries = clean;
+    configureRingPage(clean, g_ringPage);
+    NSInteger newIndex = -1;
+    if (selected) {
+        NSUInteger found = [g_windowEntries indexOfObjectIdenticalTo:selected];
+        if (found != NSNotFound) newIndex = (NSInteger)found;
+    } else newIndex = pointerSelection((NSInteger)g_windowEntries.count, -1);
+    g_selectedIndex = newIndex;
+    os_unfair_lock_lock(&g_selectionLock);
+    g_pendingSelection = newIndex;
+    os_unfair_lock_unlock(&g_selectionLock);
+    g_ringView.entries = g_windowEntries;
+    g_ringView.layoutEntries = nil;
+    g_ringView.selectedIndex = newIndex;
+    [g_ringView updateCardLayersAnimated:NO refreshContents:YES];
+    [g_ringView updateHubAnimated:NO];
+    [g_ringView setNeedsDisplay:YES];
+}
+
+static void startChromeTabConfirm(BOOL blockMenu) {
+    if (!g_windowScanQueue) return;
+    NSArray<RingEntry *> *snapshot = g_standardRingEntries ?: g_windowEntries;
+    BOOL hasTabs = NO;
+    for (RingEntry *entry in snapshot) if (entry.chromeTabID.length) { hasTabs = YES; break; }
+    if (!hasTabs) return;
+    if (blockMenu) atomic_store(&g_chromeConfirmBlocksMenu, true);
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (!blockMenu && !atomic_load(&g_chromeConfirmInFlight) && g_confirmedChromeAt > 0 &&
+        now - g_confirmedChromeAt < 0.35) return;
+    if (atomic_exchange(&g_chromeConfirmInFlight, true)) {
+        atomic_store(&g_chromeConfirmAgain, true);
+        return;
+    }
+    dispatch_async(g_windowScanQueue, ^{
+        NSSet<NSString *> *live = liveChromeTabs(snapshot);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (live) applyLiveChromeTabs(live, snapshot);
+            atomic_store(&g_chromeConfirmInFlight, false);
+            BOOL again = atomic_exchange(&g_chromeConfirmAgain, false);
+            if (!again) atomic_store(&g_chromeConfirmBlocksMenu, false);
+            uint64_t waiting = g_ringWaitGeneration;
+            if (again) {
+                startChromeTabConfirm(atomic_load(&g_chromeConfirmBlocksMenu));
+            } else if (waiting && waiting == atomic_load(&g_gestureGeneration) && atomic_load(&g_gestureActive) &&
+                       atomic_load(&g_ringShownGeneration) != waiting) {
+                showRing(waiting);
+            }
+        });
+    });
+}
+
 static void refreshChromeMembershipForRing(uint64_t generation) {
     if (!g_windowScanQueue) return;
+    if (!atomic_load(&g_chromeConfirmInFlight) && g_confirmedChromeAt > 0 &&
+        NSProcessInfo.processInfo.systemUptime - g_confirmedChromeAt < 0.8) return;
     BOOL hasTabs=NO;
     for (RingEntry *entry in g_standardRingEntries) if (entry.chromeTabID.length) { hasTabs=YES; break; }
     if (!hasTabs) return;
@@ -3660,17 +3707,29 @@ static void refreshChromeMembershipForRing(uint64_t generation) {
             NSMutableArray *identities=[NSMutableArray array];
             for (RingEntry *entry in before) if (entry.chromeTabID.length)
                 [identities addObject:diagnosticEntry(entry)];
-            BOOL canRelayout=!g_commandShortcutMode && g_selectedIndex==-1 &&
-                hypot(g_pointerX,g_pointerY)<0.12;
+            BOOL apply=!g_shortcutSectionMode && clean!=before;
             diagnosticEvent(@"chrome_menu_inventory",@{@"known":@(live!=nil),
                 @"liveCount":@(live.count),@"removed":@(before.count-clean.count),
-                @"applied":@(canRelayout),@"cards":identities});
+                @"applied":@(apply),@"cards":identities});
             g_standardRingEntries=clean;
-            // Izabrana kartica ostaje na mestu do kraja gesta.
-            if (clean==before || !canRelayout) return;
+            // Zatvoren tab se skida i kad je prst već na kartici. Izbor prati
+            // karticu koja je ostala, umesto da indeks padne na drugu.
+            if (!apply) return;
+            RingEntry *selected=g_selectedIndex>=0 && g_selectedIndex<(NSInteger)g_windowEntries.count
+                ? g_windowEntries[g_selectedIndex] : nil;
             configureRingPage(clean,g_ringPage);
+            NSInteger newIndex=-1;
+            if (selected) {
+                NSUInteger found=[g_windowEntries indexOfObjectIdenticalTo:selected];
+                if (found!=NSNotFound) newIndex=(NSInteger)found;
+            } else newIndex=pointerSelection((NSInteger)g_windowEntries.count,-1);
+            g_selectedIndex=newIndex;
+            os_unfair_lock_lock(&g_selectionLock);
+            g_pendingSelection=newIndex;
+            os_unfair_lock_unlock(&g_selectionLock);
             g_ringView.entries=g_windowEntries;
             g_ringView.layoutEntries=nil;
+            g_ringView.selectedIndex=newIndex;
             [g_ringView updateCardLayersAnimated:NO refreshContents:YES];
             [g_ringView updateHubAnimated:NO];
             [g_ringView setNeedsDisplay:YES];
@@ -3875,9 +3934,6 @@ static const size_t kThumbnailPixelHeight = 384;
 
 // Capture in the window's own proportions. A fixed 640x384 frame around a
 // narrower window (Stage Manager shrinks the active one) was padded with white.
-// The window is captured this many times larger than its card picture; the
-// larger copy is kept with the thumbnail for the zoom to the window.
-static const size_t kZoomImageScale = 3;
 
 static void configureThumbnailSize(SCStreamConfiguration *configuration, SCWindow *window) {
     CGFloat width = window.frame.size.width, height = window.frame.size.height;
@@ -3891,8 +3947,8 @@ static void configureThumbnailSize(SCStreamConfiguration *configuration, SCWindo
             pixelWidth = (size_t)MAX(lround(960 * width / height), 120);
         }
     }
-    configuration.width = pixelWidth * kZoomImageScale;
-    configuration.height = pixelHeight * kZoomImageScale;
+    configuration.width = pixelWidth;
+    configuration.height = pixelHeight;
     // Without this a window smaller than the frame (1x display) is copied at
     // its own size into the top left corner, with the rest left black.
     configuration.scalesToFit = YES;
@@ -3935,14 +3991,11 @@ static NSData *encodedThumbnailFromCGImage(CGImageRef image) {
     if (!image) return nil;
     size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
     if (width <= kThumbnailPixelWidth * 3 / 2) return encodedJPEGFromCGImage(image, 0.72);
-    size_t smallWidth = MAX((size_t)1, width / kZoomImageScale);
+    size_t smallWidth = kThumbnailPixelWidth;
     size_t smallHeight = MAX((size_t)1, (size_t)lround((double)height * smallWidth / width));
     CGImageRef small = copyScaledImage(image, smallWidth, smallHeight);
     NSData *thumbnail = encodedJPEGFromCGImage(small, 0.72);
     if (small) CGImageRelease(small);
-    if (!thumbnail) return nil;
-    NSData *zoomImage = encodedJPEGFromCGImage(image, 0.8);
-    RingZoomAttachLargeImage(thumbnail, zoomImage);
     return thumbnail;
 }
 
@@ -3963,6 +4016,7 @@ static NSImage *resolvedThumbnail(RingEntry *entry) {
 }
 
 static void applyThumbnailDataToEntry(RingEntry *entry, NSData *data) {
+    if (!atomic_load(&g_settingThumbnails)) return;
     if (!entry) return;
     entry.thumbnailData = data;
     if (data.length && atomic_load(&g_ringOverlayVisible)) {
@@ -3978,6 +4032,27 @@ static void releaseDecodedThumbnails(void) {
     }
     g_currentRingEntry.thumbnail = nil;
 }
+
+void thumbnailsSettingChanged(void) {
+    if (!atomic_load(&g_settingThumbnails)) {
+        @synchronized ([NSMutableDictionary class]) {
+            [g_thumbnailCache removeAllObjects];
+            [g_tabThumbnailCache removeAllObjects];
+            [g_windowLastCaptured removeAllObjects];
+            [g_tabLastCaptured removeAllObjects];
+            [g_chromeWindowLastCapture removeAllObjects];
+            [g_thumbnailSettled removeAllObjects];
+            NSArray *entries = g_currentRingEntry ? [g_windowEntries arrayByAddingObject:g_currentRingEntry] : g_windowEntries;
+            for (RingEntry *entry in entries) { entry.thumbnail = nil; entry.thumbnailData = nil; }
+        }
+        g_magnifiedBackdrop.contents = nil;
+        g_magnifiedBackdrop.hidden = YES;
+        [g_snapshotPanel orderOut:nil];
+    }
+    g_ringView.layoutEntries = nil;
+    [g_ringView setNeedsDisplay:YES];
+}
+
 
 static CGRect currentWindowBounds(CGWindowID windowID) {
     CGRect bounds = CGRectNull;
@@ -4013,6 +4088,7 @@ static BOOL windowIsSettled(SCWindow *window, CGRect *boundsOut) {
 }
 
 static CGImageRef captureWindowImage(SCWindow *window) {
+    if (!atomic_load(&g_settingThumbnails)) return NULL;
     CGRect boundsBefore = CGRectNull;
     if (!windowIsSettled(window, &boundsBefore)) return NULL;
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
@@ -4228,6 +4304,7 @@ static void refreshThumbnailsNow(pid_t onlyPID, NSTimeInterval minAge) {
 
     dispatch_async(g_liveCaptureQueue, ^{
         @try {
+        if (!atomic_load(&g_settingThumbnails)) return;
         dispatch_semaphore_t listed = dispatch_semaphore_create(0);
         __block NSArray<SCWindow *> *shareableWindows = nil;
         [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
@@ -4272,6 +4349,7 @@ static void refreshThumbnailsNow(pid_t onlyPID, NSTimeInterval minAge) {
 
         dispatch_async(dispatch_get_main_queue(), ^{
             @synchronized ([NSMutableDictionary class]) {
+                if (!atomic_load(&g_settingThumbnails)) return;
                 NSNumber *stamp = @(NSProcessInfo.processInfo.systemUptime);
                 for (NSDictionary *result in results) {
                     NSNumber *windowKey = result[@"window"];
@@ -4335,6 +4413,10 @@ static void releaseTabThumbnailRequest(RingEntry *entry) {
 }
 
 static void captureTabThumbnails(NSArray<SCWindow *> *shareableWindows, NSArray<RingEntry *> *tabEntries) {
+    if (!atomic_load(&g_settingThumbnails)) {
+        for (RingEntry *entry in tabEntries) releaseTabThumbnailRequest(entry);
+        return;
+    }
     if (!tabEntries.count) return;
     if (!g_tabCaptureQueue) g_tabCaptureQueue = dispatch_queue_create("touchpad.ring.tab-thumbnails", DISPATCH_QUEUE_SERIAL);
     dispatch_async(g_tabCaptureQueue, ^{
@@ -4382,7 +4464,7 @@ static void captureTabThumbnails(NSArray<SCWindow *> *shareableWindows, NSArray<
 
             dispatch_async(dispatch_get_main_queue(), ^{
                 @synchronized ([NSMutableDictionary class]) {
-                if (capturedThumbnails.count) {
+                if (atomic_load(&g_settingThumbnails) && capturedThumbnails.count) {
                     recordThumbnailCaptureSuccess(windowID);
                     for (NSString *key in capturedThumbnails) {
                         NSData *thumbnail = capturedThumbnails[key];
@@ -4416,7 +4498,7 @@ static void capturePendingThumbnails(NSArray<RingEntry *> *entries,
                                     NSDictionary<NSString *, NSData *> *tabThumbnailSnapshot,
                                     NSDictionary<NSString *, NSNumber *> *tabLastCapturedSnapshot,
                                     NSTimeInterval retryAfter) {
-    if (atomic_load(&g_gestureActive)) return;
+    if (!atomic_load(&g_settingThumbnails) || atomic_load(&g_gestureActive)) return;
     @synchronized ([NSMutableDictionary class]) {
     NSMutableSet<NSNumber *> *wantedIDs = [NSMutableSet set];
     NSMutableSet<NSNumber *> *wantedChromeIDs = [NSMutableSet set];
@@ -4529,6 +4611,10 @@ static void capturePendingThumbnails(NSArray<RingEntry *> *entries,
         });
         NSMutableSet<NSNumber *> *foundIDs = [NSMutableSet set];
         for (SCWindow *window in content.windows) {
+            if (!atomic_load(&g_settingThumbnails)) {
+                @synchronized ([NSMutableDictionary class]) { [g_thumbnailRequests minusSet:wantedIDs]; }
+                break;
+            }
             NSNumber *windowKey = @(window.windowID);
             if (![wantedIDs containsObject:windowKey]) continue;
             [foundIDs addObject:windowKey];
@@ -4543,7 +4629,7 @@ static void capturePendingThumbnails(NSArray<RingEntry *> *entries,
                                        completionHandler:^(CGImageRef capturedImage, NSError *captureError) {
                 // A window that was animating keeps its previous picture and
                 // is tried again after the short failure backoff.
-                CGImageRef image = settled && boundsClose(boundsBefore, currentWindowBounds(window.windowID))
+                CGImageRef image = atomic_load(&g_settingThumbnails) && settled && boundsClose(boundsBefore, currentWindowBounds(window.windowID))
                     ? capturedImage : NULL;
                 if (!image) {
                     if (captureError) NSLog(@"Could not capture window %u: %@", window.windowID, captureError.localizedDescription);
@@ -4592,6 +4678,7 @@ static void capturePendingThumbnails(NSArray<RingEntry *> *entries,
                         g_chromeWindowLastCapture[windowKey] = @0;
                         return;
                     }
+                    if (!atomic_load(&g_settingThumbnails)) { [g_thumbnailRequests removeObject:windowKey]; return; }
                     recordThumbnailCaptureSuccess(windowKey);
                     g_thumbnailCache[windowKey] = thumbnail;
                     if (!chromeTabKey.length) g_windowLastCaptured[windowKey] = @(NSProcessInfo.processInfo.systemUptime);
@@ -4634,14 +4721,14 @@ static void capturePendingThumbnails(NSArray<RingEntry *> *entries,
 }
 
 static void schedulePendingThumbnailCapture(NSArray<RingEntry *> *entries) {
-    if (atomic_load(&g_gestureActive)) return;
+    if (!atomic_load(&g_settingThumbnails) || atomic_load(&g_gestureActive)) return;
     if (!g_thumbnailPlanningQueue) {
         g_thumbnailPlanningQueue = dispatch_queue_create("touchpad.ring.thumbnail-planning", DISPATCH_QUEUE_SERIAL);
     }
     refreshThumbnailsNow(0, kThumbnailBackgroundOnly);
     NSArray<RingEntry *> *entrySnapshot = [entries copy];
     dispatch_async(g_thumbnailPlanningQueue, ^{
-        if (atomic_load(&g_gestureActive)) return;
+        if (!atomic_load(&g_settingThumbnails) || atomic_load(&g_gestureActive)) return;
         NSDictionary<NSNumber *, NSData *> *thumbnailSnapshot = nil;
         NSDictionary<NSString *, NSData *> *tabThumbnailSnapshot = nil;
         NSDictionary<NSString *, NSNumber *> *tabLastCapturedSnapshot = nil;
@@ -4777,6 +4864,17 @@ static void pruneThumbnailCaches(NSArray<RingEntry *> *entries) {
 // Only the direction selects, so no acceleration is needed. dx and dy are in
 // trackpad widths, so both axes move alike.
 static void moveRingPointer(double dx, double dy, NSInteger count) {
+    if (gridLayoutOn()) {
+        // 3.5% of the trackpad width moves one card; up moves a row up.
+        const double kCellsPerWidth = 1.0 / kGridTravelPerCell;
+        // Clamp only at screen edges, including space around incomplete rows.
+        double sx=atomic_load(&g_gridStepX), sy=atomic_load(&g_gridStepY);
+        double ox=atomic_load(&g_gridOriginX), oy=atomic_load(&g_gridOriginY);
+        g_gridX=MAX(-ox/sx, MIN((atomic_load(&g_gridScreenWidth)-ox)/sx,g_gridX+dx*kCellsPerWidth));
+        g_gridY=MAX((oy-atomic_load(&g_gridScreenHeight))/sy, MIN(oy/sy,g_gridY-dy*kCellsPerWidth));
+        g_pointerX += dx; g_pointerY += dy;
+        return;
+    }
     const double kGain = 1.0 / 0.08;   // about 8% of the trackpad width reaches the ring
     // Motion back toward the center counts triple, so changing your mind
     // (up, then down; left, then right) is a short move. Motion around the
@@ -4816,6 +4914,10 @@ static void moveRingPointer(double dx, double dy, NSInteger count) {
 // margin keeps the choice from flickering on the line between two sectors.
 static NSInteger pointerSelection(NSInteger count, NSInteger currentIndex) {
     if (count<=0) return -1;
+    if (gridLayoutOn()) {
+        if (!atomic_load(&g_gridReady)) return currentIndex;
+        return gridIndexAt(g_gridX, g_gridY, count);
+    }
     CGFloat radiusX=1, radiusY=1;
     ringEllipseRadii((NSUInteger)count,1,&radiusX,&radiusY);
     // Ista elipsa kao pri ograničavanju kretanja: sve kartice su dostupne.
@@ -4852,8 +4954,12 @@ static BOOL suppressTouchFrameAfterFourFingers(int activeCount, BOOL *waitingFor
 
 static _Atomic(bool) g_touchReopenBlocked=false;
 
-static BOOL isQuickThreeFingerTap(uint64_t started,uint64_t now,double travel,BOOL eligible) {
-    return eligible && started>0 && now>=started && now-started<500000000ULL && travel<0.12;
+// Trackpad ponekad javi četiri prsta odjednom, bez frejma sa tri. U režimu
+// „4 prsta” to i dalje otvara meni, odmah sa prečicama.
+static BOOL fourFingersStartGesture(int trigger, int previousCount, int activeCount,
+                                    BOOL gestureActive, BOOL gestureEnding) {
+    return trigger==ShortcutTriggerFourFingers && activeCount>=4 && previousCount<3 &&
+           !gestureActive && !gestureEnding;
 }
 
 // Nova tri prsta počinju nov izbor i kada preostali prsti nisu podignuti.
@@ -4863,15 +4969,13 @@ static void beginTouchGesture(MTDeviceRef device, double x, double y) {
     atomic_store(&g_gestureEnding, false);
     atomic_store(&g_fourFingerShortcutHeld, false);
     atomic_store(&g_fourFingerReleaseCandidateNanos, 0);
-    atomic_store(&g_touchStartedNanos,(uint64_t)(NSProcessInfo.processInfo.systemUptime*1000000000.0));
-    atomic_store(&g_quickTapEligible,true);
-    g_touchMaxTravel=0;
     hideSystemCursorForGesture();
     g_previousX = x;
     g_previousY = y;
     g_pointerX = 0.0;
     g_pointerY = 0.0;
     g_selectedIndex = -1;
+    atomic_store(&g_gridReady, false);
     int surfaceWidth = 0, surfaceHeight = 0;
     if (device && MTDeviceGetSensorSurfaceDimensions(device, &surfaceWidth, &surfaceHeight) == 0 &&
         surfaceWidth > 0 && surfaceHeight > 0) {
@@ -4943,12 +5047,28 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
 
         BOOL gestureActive = atomic_load(&g_gestureActive);
         int shortcutTrigger=atomic_load(&g_settingShortcutTrigger);
+        if (fourFingersStartGesture(shortcutTrigger, previousCount, activeCount, gestureActive,
+                                    atomic_load(&g_gestureEnding)) &&
+            !atomic_load(&g_mouseGestureActive) && !atomic_load(&g_keyboardGestureActive)) {
+            suppressUntilFourFingerLift=NO;
+            atomic_store(&g_touchReopenBlocked,false);
+            beginTouchGesture(device,sumX/activeCount,sumY/activeCount);
+            if (atomic_load(&g_gestureActive)) {
+                atomic_store(&g_fourFingerShortcutHeld,true);
+                diagnosticEvent(@"four_finger_start",@{@"previous":@(previousCount)});
+                uint64_t generation=atomic_load(&g_gestureGeneration);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (generation==atomic_load(&g_gestureGeneration) && atomic_load(&g_gestureActive))
+                        applyShortcutSection();
+                });
+            }
+            return 0;
+        }
         BOOL fourOpensSection=!fourFingersCancelOpenMenu(shortcutTrigger) && gestureActive;
         if (!fourOpensSection) {
             BOOL suppressed = suppressTouchFrameAfterFourFingers(activeCount, &suppressUntilFourFingerLift);
             atomic_store(&g_touchReopenBlocked,suppressUntilFourFingerLift);
             if (activeCount >= 4) {
-                atomic_store(&g_quickTapEligible,false);
                 if (previousCount<4) diagnosticEvent(@"four_finger_cancel",nil);
                 if (gestureActive) {
                     // Invalidate any pending normal lift completion so it cannot
@@ -4964,7 +5084,6 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
             }
             if (suppressed) return 0;
         } else if (activeCount >= 4) {
-            atomic_store(&g_quickTapEligible,false);
             atomic_store(&g_fourFingerReleaseCandidateNanos, 0);
             if (!atomic_exchange(&g_fourFingerShortcutHeld, true)) {
                 diagnosticEvent(@"four_finger_shortcuts",nil);
@@ -5007,14 +5126,7 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
                 !atomic_load(&g_keyboardGestureActive)) {
                 uint64_t generation=atomic_load(&g_gestureGeneration);
                 NSInteger selection=selectionForLift();
-                uint64_t now=(uint64_t)(NSProcessInfo.processInfo.systemUptime*1000000000.0);
-                BOOL quick=!atomic_load(&g_settingCurrentWindowInCenter) &&
-                    isQuickThreeFingerTap(atomic_load(&g_touchStartedNanos),now,g_touchMaxTravel,
-                    atomic_exchange(&g_quickTapEligible,false) && selection==-1 &&
-                    !atomic_load(&g_fourFingerShortcutHeld) &&
-                    !(CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState)&kCGEventFlagMaskCommand));
-                if (quick) selection=kQuickPreviousSelection;
-                diagnosticEvent(@"touch_release",@{@"selection":@(selection),@"quickTap":@(quick)});
+                diagnosticEvent(@"touch_release",@{@"selection":@(selection)});
                 atomic_store(&g_gestureEnding,true);
                 dispatch_async(dispatch_get_main_queue(), ^{ finishGesture(generation,selection); });
                 return 0;
@@ -5027,7 +5139,6 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
                     moveRingPointer(x - g_previousX, (y - g_previousY) * g_trackpadAspect,
                                     atomic_load(&g_windowEntryCount));
                 }
-                g_touchMaxTravel=MAX(g_touchMaxTravel,hypot(g_pointerX,g_pointerY));
                 // After a finger is lifted and put back, its new spot is not motion.
                 g_previousX = x;
                 g_previousY = y;
@@ -5038,7 +5149,7 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
                     fprintf(stderr, "[touch] selected entry %ld\n", (long)selection);
                 }
                 scheduleSelectionUpdate(atomic_load(&g_gestureGeneration), g_selectedIndex,
-                                        NSMakePoint(g_pointerX, g_pointerY));
+                                        selectionPointer());
             }
         }
     }
@@ -5140,8 +5251,12 @@ static TouchpadWakeObserver *g_wakeObserver;
 // event changes the window list, and every ten seconds as a fallback. Never during a gesture: the
 // ring keeps the list it opened with.
 void scanWindowsNow(void) {
+    if (!g_windowScanQueue) return;
+    uint64_t serial = atomic_fetch_add(&g_scanSerial, 1) + 1;
     dispatch_async(g_windowScanQueue, ^{
-        if (atomic_load(&g_gestureActive)) return;
+        if (atomic_load(&g_gestureActive) || serial != atomic_load(&g_scanSerial)) return;
+        // Jedan sken već čita prozore. On na kraju vidi noviji serijski broj i
+        // pokreće ovaj zahtev iznova, umesto da objavi zastareli spisak.
         if (atomic_exchange(&g_isScanning, true)) return;
         @autoreleasepool {
             __block NSArray<RingEntry *> *entries = collectOpenWindows();
@@ -5150,26 +5265,28 @@ void scanWindowsNow(void) {
             entries = entriesWorthShowing(entries);
             noteChromeSelectionChanges(entries);
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (!atomic_load(&g_gestureActive)) {
-                    RingEntry *settings=settingsEntryIfVisible();
-                    if (settings) entries=[entries arrayByAddingObject:settings];
-                    entries=entriesWithPersistentShortcuts(entries);
-                    static NSArray *lastLoggedCards;
-                    NSArray *cards=diagnosticCardList(entries);
-                    if (![cards isEqualToArray:lastLoggedCards]) {
-                        lastLoggedCards=cards;
-                        diagnosticEvent(@"cards_changed",@{@"cards":cards});
-                    }
-                    g_windowEntries = entries;
-                    atomic_store(&g_windowEntryCount, (int)entries.count);
-                    if (g_ringView) g_ringView.entries = entries;
-                    if (atomic_load(&g_settingShowSiteIcons)) {
-                        for (RingEntry *entry in entries) if (entry.tabURL.length) (void)RingFaviconForURL(entry.tabURL);
-                    }
-                    if (atomic_load(&g_settingThumbnails)) schedulePendingThumbnailCapture(entries);
-                    if (atomic_load(&g_settingThumbnails)) scheduleChromeBackgroundPrefetch(entries);
-                }
                 atomic_store(&g_isScanning, false);
+                if (serial != atomic_load(&g_scanSerial) || atomic_load(&g_gestureActive)) {
+                    if (!atomic_load(&g_gestureActive)) scanWindowsNow();
+                    return;
+                }
+                RingEntry *settings=settingsEntryIfVisible();
+                if (settings) entries=[entries arrayByAddingObject:settings];
+                entries=entriesWithPersistentShortcuts(entries);
+                static NSArray *lastLoggedCards;
+                NSArray *cards=diagnosticCardList(entries);
+                if (![cards isEqualToArray:lastLoggedCards]) {
+                    lastLoggedCards=cards;
+                    diagnosticEvent(@"cards_changed",@{@"cards":cards});
+                }
+                g_windowEntries = entries;
+                atomic_store(&g_windowEntryCount, (int)entries.count);
+                if (g_ringView) g_ringView.entries = entries;
+                if (atomic_load(&g_settingShowSiteIcons)) {
+                    for (RingEntry *entry in entries) if (entry.tabURL.length) (void)RingFaviconForURL(entry.tabURL);
+                }
+                if (atomic_load(&g_settingThumbnails)) schedulePendingThumbnailCapture(entries);
+                if (atomic_load(&g_settingThumbnails)) scheduleChromeBackgroundPrefetch(entries);
             });
         }
     });
@@ -5299,7 +5416,7 @@ static void cancelGestureForSystemConflict(void) {
     atomic_store(&g_gestureActive, false);
     atomic_store(&g_mouseGestureActive, false);
     atomic_store(&g_keyboardGestureActive, false);
-    atomic_store(&g_clickGestureActive, false);
+    atomic_store(&g_logiSwipeGestureActive, false);
     atomic_store(&g_fourFingerShortcutHeld, false);
     atomic_store(&g_scrollSuppressionActive, false);
     atomic_store(&g_scrollSuppressionUntilNanos, 0);
@@ -5355,7 +5472,24 @@ static void handleSignal(int signalNumber) {
     exit(0);
 }
 
+
 #pragma mark - Startup
+
+static void relaunchUpdatedApplicationWhenIdle(void) {
+    if (atomic_load(&g_gestureActive) || atomic_load(&g_ringOverlayVisible) ||
+        atomic_load(&g_mouseButtonLearning) || atomic_load(&g_activeTouchCount)>=3) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+            relaunchUpdatedApplicationWhenIdle();
+        });
+        return;
+    }
+    NSWorkspaceOpenConfiguration *configuration=[NSWorkspaceOpenConfiguration configuration];
+    configuration.createsNewApplicationInstance=YES;
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:@"/Applications/Touchpad Switcher.app"]
+        configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error) {
+            if (!app) NSLog(@"[update] Could not start the installed version: %@",error.localizedDescription);
+        }];
+}
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
@@ -5381,8 +5515,6 @@ int main(int argc, const char *argv[]) {
         [NSAppleEventManager.sharedAppleEventManager setEventHandler:g_settingsMenu
             andSelector:@selector(handleReopenEvent:withReplyEvent:)
             forEventClass:kCoreEventClass andEventID:kAEOpenApplication];
-        if (!atomic_load(&g_settingHideMenuIcon)) [g_settingsMenu showIcon];
-        RingMediaStart(g_mediaOptions);
         RingFaviconsSetLoadedHandler(^{
             if (g_ringView && atomic_load(&g_ringOverlayVisible)) [g_ringView setNeedsDisplay:YES];
         });
@@ -5391,7 +5523,7 @@ int main(int argc, const char *argv[]) {
         BOOL accessibilityTrusted = AXIsProcessTrusted();
         BOOL listenAccess = CGPreflightListenEventAccess();
         diagnosticEvent(@"permissions",@{@"accessibility":@(accessibilityTrusted),@"inputMonitoring":@(listenAccess),
-            @"screenRecording":@(CGPreflightScreenCaptureAccess())});
+            @"screenRecording":@(atomic_load(&g_settingThumbnails) && CGPreflightScreenCaptureAccess())});
         // Without Accessibility Terminal and Finder tabs are lost; offer the
         // setting a few seconds after start, at most once a day.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -5462,19 +5594,13 @@ int main(int argc, const char *argv[]) {
         printf("Place three fingers and move toward a direction to select. Lift to activate the selected window.\n");
         printf("Press Ctrl-C to stop. Three-finger drag should be disabled for a clean test.\n");
         fflush(stdout);
-        updateRecentWindowHistory();
-        // Focus changes arrive as events; the timer only covers missed ones.
-        g_recentWindowTimer=[NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer) {
-            if (!atomic_load(&g_gestureActive) && !atomic_load(&g_gestureEnding)) updateRecentWindowHistory();
-        }];
-        g_recentWindowTimer.tolerance=0.5;
         // Build the hidden panel at startup so the first three-finger gesture
         // does not pay for creating its window and layer tree.
         ensurePanel(NSScreen.mainScreen);
         // Prime ScreenCaptureKit before the first gesture; the first content
         // inventory is much slower than later requests on this Mac.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            if (!CGPreflightScreenCaptureAccess()) return;
+            if (!atomic_load(&g_settingThumbnails) || !CGPreflightScreenCaptureAccess()) return;
             [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
                 completionHandler:^(SCShareableContent *content, NSError *error) {
                     (void)content;
@@ -5539,10 +5665,13 @@ int main(int argc, const char *argv[]) {
         // Window events replace frequent polling; the timers above are fallbacks.
         RingWindowEventsStart(^(RingWindowChange changes) {
             if (atomic_load(&g_gestureActive)) return;
-            if ((changes & RingWindowChangeFocus) && !atomic_load(&g_gestureEnding)) updateRecentWindowHistory();
+            if (changes & RingWindowChangeClosed) startChromeTabConfirm(YES);
+            else if (changes & RingWindowChangeStructure) startChromeTabConfirm(NO);
+            if (changes & RingWindowChangeStructure) dropClosedWindowsFromCache();
             if (changes & (RingWindowChangeStructure | RingWindowChangeFrame)) checkWindowChangesSoon(0);
         });
         dispatch_resume(g_scanTimer);
+        RingStartAutomaticUpdates(^{ relaunchUpdatedApplicationWhenIdle(); });
         [NSApp run];
     }
     return 0;

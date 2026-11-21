@@ -1,43 +1,15 @@
 // Pregled koristi stvarni RingView i isti proračun rasporeda kao aplikacija.
 #define main ring_application_main
 #include "../touchpad_ring_test.m"
+static void verifyGridLayout(void);
 #undef main
 #include <assert.h>
-
-// Provera AX protokola bez pomeranja stvarnih prozora.
-typedef struct { BOOL minimized; BOOL ignoresWrite; AXError error; int writes; BOOL button; int presses; BOOL ignoresPress; } TestMinimizeWindow;
-static AXError testReadWindow(AXUIElementRef reference,CFStringRef attribute,CFTypeRef *value) {
-    TestMinimizeWindow *window=(void *)reference;
-    if (CFEqual(attribute,kAXMinimizeButtonAttribute)) {
-        *value=window->button ? CFRetain((__bridge CFTypeRef)[NSValue valueWithPointer:window]) : NULL;
-        return window->button ? kAXErrorSuccess : kAXErrorAttributeUnsupported;
-    }
-    *value=CFRetain(window->minimized ? kCFBooleanTrue : kCFBooleanFalse);
-    return kAXErrorSuccess;
-}
-static AXError testWriteWindow(AXUIElementRef reference,CFStringRef attribute,CFTypeRef value) {
-    TestMinimizeWindow *window=(void *)reference;
-    window->writes++;
-    if (window->error) return window->error;
-    if (!window->ignoresWrite) window->minimized=CFEqual(value,kCFBooleanTrue);
-    return kAXErrorSuccess;
-}
-
-static AXError testPressWindow(AXUIElementRef reference,CFStringRef action) {
-    assert(CFEqual(action,kAXPressAction));
-    TestMinimizeWindow *window=[(__bridge NSValue *)reference pointerValue];
-    window->presses++;
-    if (!window->ignoresPress) window->minimized=YES;
-    return kAXErrorSuccess;
-}
 
 @interface PreviewRingView : RingView
 @property BOOL showGuides;
 @property(copy) void (^selectionChanged)(NSInteger);
-- (void)testDesktop:(id)sender;
 @end
 @implementation PreviewRingView
-- (void)testDesktop:(id)sender { minimizeAllWindows(); }
 - (void)mouseDown:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger hit = -1;
@@ -184,6 +156,7 @@ static void renderPreview(PreviewRingView *view, NSString *path) {
     CGContextRef context = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap].CGContext;
     CGContextSetRGBFillColor(context,0.055,0.06,0.07,1);
     CGContextFillRect(context,CGRectMake(0,0,width,height));
+    if (gridLayoutOn()) [view.glowView.layer renderInContext:context];
     [view.layer renderInContext:context];
     [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
     printf("%lu proporcionalnih kartica, elipsa %.0f × %.0f. Slika: %s\n",
@@ -192,6 +165,48 @@ static void renderPreview(PreviewRingView *view, NSString *path) {
 
 // Provera stvarnih slojeva, razmaka i izbora na više formata ekrana.
 static void verifyPreview(LayoutPreview *preview) {
+    BOOL savedThumbnails = atomic_load(&g_settingThumbnails);
+    atomic_store(&g_settingThumbnails, false);
+    RingEntry *disabledEntry = [RingEntry new];
+    disabledEntry.windowID = 1;
+    g_thumbnailCache = [NSMutableDictionary dictionaryWithObject:[NSData dataWithBytes:"x" length:1] forKey:@1];
+    populateThumbnailsFromCache(@[disabledEntry]);
+    applyThumbnailDataToEntry(disabledEntry, g_thumbnailCache[@1]);
+    assert(!disabledEntry.thumbnailData && !resolvedThumbnail(disabledEntry));
+    assert(captureWindowImage(nil) == NULL);
+    captureMagnifiedBackdrop(nil, 0, 0);
+    schedulePendingThumbnailCapture(@[disabledEntry]);
+    assert(!g_thumbnailPlanningQueue);
+    disabledEntry.thumbnailData = g_thumbnailCache[@1];
+    NSArray *savedWindowEntries = g_windowEntries;
+    g_windowEntries = @[disabledEntry];
+    thumbnailsSettingChanged();
+    assert(!g_thumbnailCache.count && !disabledEntry.thumbnailData);
+    g_windowEntries = savedWindowEntries;
+    for (NSUInteger count=1; count<=10; count++) {
+        NSMutableArray *entries = [NSMutableArray array];
+        for (NSUInteger i=0; i<count; i++) [entries addObject:[RingEntry new]];
+        CGFloat radiusX, radiusY;
+        NSSize screen = NSMakeSize(1440,900);
+        NSArray *rects = adaptiveCardLayout(entries, screen, &radiusX, &radiusY);
+        assert(radiusX <= 300 && radiusX == radiusY);
+        CGFloat largeX, largeY;
+        adaptiveCardLayout(entries, NSMakeSize(2560,1440), &largeX, &largeY);
+        assert(largeX == radiusX); // Veliki ekran ne udaljava ikonice od centra.
+        for (NSUInteger i=0; i<count; i++) {
+            NSRect a = [rects[i] rectValue];
+            NSPoint center = NSMakePoint(NSMidX(a)-screen.width/2, NSMidY(a)-screen.height/2);
+            NSSize scaled = NSMakeSize(a.size.width*kSelectedCardScale,a.size.height*kSelectedCardScale);
+            assert(rectangleGap(center,scaled,NSZeroPoint,NSMakeSize(kHubRadius*2,kHubRadius*2))>=29.99);
+            for (NSUInteger j=0; j<i; j++) {
+                NSRect b = [rects[j] rectValue];
+                NSPoint other = NSMakePoint(NSMidX(b)-screen.width/2,NSMidY(b)-screen.height/2);
+                assert(zoomReservedPairGap(center,scaled,other,scaled)>=23.99);
+            }
+        }
+    }
+    atomic_store(&g_settingThumbnails, savedThumbnails);
+    printf("Isključene sličice: bez učitavanja i snimanja; 1 do 10 ikonica imaju kompaktan prsten bez sudara.\n");
     assert(sameChromeCapturePage(@"101",@"https://youtube.com/watch?v=abcdefghijk",@"101",@"https://youtube.com/watch?v=abcdefghijk&t=20"));
     assert(!sameChromeCapturePage(@"101",@"https://google.com",@"102",@"https://youtube.com/watch?v=abcdefghijk"));
     assert(!sameChromeCapturePage(@"101",@"https://google.com",@"101",@"https://youtube.com/watch?v=abcdefghijk"));
@@ -232,6 +247,27 @@ static void verifyPreview(LayoutPreview *preview) {
     assert(reconcileChromeEntries(inventory,[NSSet set]).count==1);
     assert(reconcileChromeEntries(fresh,survivors)==fresh);
 
+    // Odgovor starog upita stiže posle skena sa novim Chrome prozorom.
+    RingEntry *newChromeTab=[RingEntry new];
+    newChromeTab.chromeWindowID=@"101"; newChromeTab.chromeTabID=@"202";
+    newChromeTab.isTab=YES;
+    NSArray *savedChromeEntries=g_windowEntries;
+    NSArray *savedChromeStandard=g_standardRingEntries;
+    g_standardRingEntries=nil;
+    g_windowEntries=@[duplicateA,duplicateB,newChromeTab,shortcut];
+    applyLiveChromeTabs(survivors,@[duplicateA,duplicateB]);
+    assert(g_windowEntries.count==3 && g_windowEntries[0]==duplicateB && g_windowEntries[1]==newChromeTab);
+    // Ni prazan raniji spisak ne sme da sakrije novootvoreni Chrome.
+    applyLiveChromeTabs([NSSet set],@[duplicateB]);
+    assert(g_windowEntries.count==2 && g_windowEntries[0]==newChromeTab);
+    assert(entriesWithoutClosedChromeTabs(@[newChromeTab]).count==1);
+    g_confirmedClosedChromeTabs=nil;
+    g_confirmedChromeAt=0;
+    g_windowEntries=savedChromeEntries;
+    g_standardRingEntries=savedChromeStandard;
+    atomic_store(&g_windowEntryCount,(int)savedChromeEntries.count);
+    printf("Stari Chrome spisak uklanja potvrđeno zatvorene tabove, a čuva nove tabove i prozore.\n");
+
     printf("Isti link i naslov: zatvoreni tab se uklanja, drugi ostaje prema svom ID-u.\n");
     g_pointerX=0.20; g_pointerY=0;
     assert(pointerSelection(5,0)==-1);
@@ -241,27 +277,27 @@ static void verifyPreview(LayoutPreview *preview) {
     assert(pointerSelection(5,-1)>=0);
     unsigned savedMask=atomic_load(&g_shortcutMask);
     atomic_store(&g_shortcutMask,7);
-    NSArray *shortcuts=commandShortcutEntries();
+    NSArray *shortcuts=shortcutSectionEntries();
     assert(shortcuts.count==3);
     for (RingEntry *entry in shortcuts) assert(entry.isShortcut && entry.folderPath.length && entry.icon);
     RingView *savedRing=g_ringView;
     NSArray *savedEntries=g_windowEntries;
     NSArray *savedStandard=g_standardRingEntries;
     int savedCount=atomic_load(&g_windowEntryCount);
-    BOOL savedMode=g_commandShortcutMode;
+    BOOL savedMode=g_shortcutSectionMode;
     g_ringView=preview.ring;
     g_standardRingEntries=preview.ring.entries;
     NSArray *normal=g_standardRingEntries;
-    g_commandShortcutMode=NO;
-    setCommandShortcutMode(YES);
-    assert(g_commandShortcutMode && g_windowEntries.count==3 && atomic_load(&g_windowEntryCount)==3);
-    setCommandShortcutMode(NO);
-    assert(!g_commandShortcutMode && g_windowEntries==normal && preview.ring.entries==normal);
+    g_shortcutSectionMode=NO;
+    setShortcutSectionMode(YES);
+    assert(g_shortcutSectionMode && g_windowEntries.count==3 && atomic_load(&g_windowEntryCount)==3);
+    setShortcutSectionMode(NO);
+    assert(!g_shortcutSectionMode && g_windowEntries==normal && preview.ring.entries==normal);
     g_ringView=savedRing; g_windowEntries=savedEntries;
-    g_standardRingEntries=savedStandard; g_commandShortcutMode=savedMode;
+    g_standardRingEntries=savedStandard; g_shortcutSectionMode=savedMode;
     atomic_store(&g_windowEntryCount,savedCount);
     atomic_store(&g_shortcutMask,0);
-    assert(commandShortcutEntries().count==0);
+    assert(shortcutSectionEntries().count==0);
     unsigned savedPersistent=atomic_load(&g_persistentShortcutMask);
     atomic_store(&g_persistentShortcutMask,7);
     NSArray *withFolders=entriesWithPersistentShortcuts(normal);
@@ -269,11 +305,6 @@ static void verifyPreview(LayoutPreview *preview) {
     assert(entriesWithPersistentShortcuts(withFolders).count==withFolders.count);
     atomic_store(&g_persistentShortcutMask,0);
     assert(entriesWithPersistentShortcuts(withFolders).count==normal.count);
-    assert(windowAccessAllowsMinimizing(NO,kAXErrorSuccess));
-    assert(!windowAccessAllowsMinimizing(NO,kAXErrorAPIDisabled));
-    assert(!windowAccessAllowsMinimizing(NO,kAXErrorCannotComplete));
-    assert(!windowAccessAllowsMinimizing(NO,kAXErrorAttributeUnsupported));
-    assert(windowAccessAllowsMinimizing(YES,kAXErrorCannotComplete));
     NSMutableArray *manyCards=[NSMutableArray array];
     for (int i=0;i<37;i++) [manyCards addObject:[RingEntry new]];
     NSMutableSet *seenPages=[NSMutableSet set];
@@ -290,74 +321,12 @@ static void verifyPreview(LayoutPreview *preview) {
     loadHiddenChromeTabs(123);
     assert(!atomic_load(&g_hiddenTabLoaderRunning));
     printf("37 kartica: četiri stranice, bez duplikata i gubitka; skriveni tabovi se ne aktiviraju.\n");
-    uint64_t start=1000000000ULL;
-    assert(isQuickThreeFingerTap(start,start+499000000ULL,0,YES));
-    assert(!isQuickThreeFingerTap(start,start+500000000ULL,0,YES));
-    assert(!isQuickThreeFingerTap(start,start+100000000ULL,0.2,YES));
-    assert(!isQuickThreeFingerTap(start,start+100000000ULL,0,NO));
-    assert(!isQuickThreeFingerTap(start,start-1,0,YES));
-    NSMutableArray *savedHistory=g_recentWindowKeys;
-    RingEntry *recentA=[RingEntry new],*recentB=[RingEntry new],*recentC=[RingEntry new];
-    recentA.application=recentB.application=recentC.application=NSRunningApplication.currentApplication;
-    recentA.windowID=101; recentB.windowID=102; recentC.windowID=103;
-    NSArray *recentEntries=@[recentA,recentB,recentC];
-    g_recentWindowKeys=[NSMutableArray array];
-    recordRecentWindow(recentWindowKey(recentA));
-    assert(previousRecentWindow(recentEntries)==nil);
-    recordRecentWindow(recentWindowKey(recentB));
-    assert(previousWindowIndex(recentEntries,previousRecentWindow(recentEntries))==0);
-    recordRecentWindow(recentWindowKey(recentA));
-    assert(previousWindowIndex(recentEntries,previousRecentWindow(recentEntries))==1);
-    recordRecentWindow(recentWindowKey(recentA));
-    assert(g_recentWindowKeys.count==2); // Ponovljeni uzorak fokusa ne pravi duplikate.
-    recordRecentWindow(recentWindowKey(recentC));
-    assert([previousRecentWindow(@[recentB,recentC]) isEqualToString:recentWindowKey(recentB)]);
-    assert(previousWindowIndex(@[recentC],recentWindowKey(recentB))==-1);
-    recentB.isTab=YES; recentB.isSelectedTab=YES; recentB.chromeTabID=@"123";
-    RingEntry *quickWindow=windowEntryForQuickSwitch(recentB);
-    assert(quickWindow.windowID==recentB.windowID && quickWindow.application==recentB.application);
-    assert(!quickWindow.isTab && quickWindow.chromeTabID==nil && recentB.isTab);
-    recentB.isSelectedTab=NO;
-    assert(recentWindowKey(recentB)==nil); // Ne aktiviraj drugi tab istog prozora.
-    g_recentWindowKeys=savedHistory;
-    printf("Brzi tap: prag 0.5 s, povlačenje, ponavljanje A/B i uklonjen prozor prolaze.\n");
-    TestMinimizeWindow first={0},second={0},already={.minimized=YES},denied={.error=kAXErrorAPIDisabled},ignored={.ignoresWrite=YES};
-    assert(minimizeWindow((void *)&first,testReadWindow,testWriteWindow,testPressWindow)==kAXErrorSuccess);
-    assert(minimizeWindow((void *)&second,testReadWindow,testWriteWindow,testPressWindow)==kAXErrorSuccess);
-    assert(first.minimized && second.minimized && first.writes==1 && second.writes==1);
-    assert(minimizeWindow((void *)&already,testReadWindow,testWriteWindow,testPressWindow)==kAXErrorSuccess && already.writes==0);
-    assert(minimizeWindow((void *)&denied,testReadWindow,testWriteWindow,testPressWindow)==kAXErrorAPIDisabled);
-    assert(minimizeWindow((void *)&ignored,testReadWindow,testWriteWindow,testPressWindow)==kAXErrorCannotComplete);
-    TestMinimizeWindow buttonOnly={.error=kAXErrorAttributeUnsupported,.button=YES};
-    TestMinimizeWindow ignoredButton={.ignoresWrite=YES,.button=YES,.ignoresPress=YES};
-    assert(minimizeWindow((void *)&buttonOnly,testReadWindow,testWriteWindow,testPressWindow)==kAXErrorSuccess);
-    assert(buttonOnly.minimized && buttonOnly.presses==1);
-    assert(minimizeWindow((void *)&ignoredButton,testReadWindow,testWriteWindow,testPressWindow)==kAXErrorCannotComplete);
-    assert(ignoredButton.presses==1 && !ignoredButton.minimized);
-    RingView *pointerTest=[[RingView alloc] initWithFrame:NSMakeRect(0,0,800,600)];
-    pointerTest.anchorPoint=NSMakePoint(400,300); pointerTest.ringRadius=200;
-    int savedStyle=atomic_load(&g_settingPointerStyle);
-    for (int style=PointerStyleArrow;style<=PointerStyleDot;style++) {
-        atomic_store(&g_settingPointerStyle,style);
-        [pointerTest resetPointer]; [pointerTest movePointerTo:NSZeroPoint];
-        assert(![pointerTest.pointerView.layer animationForKey:@"pointerMovement"]);
-        [pointerTest movePointerTo:NSMakePoint(-0.5,0.01)];
-        [pointerTest movePointerTo:NSMakePoint(-0.5,-0.01)];
-        CABasicAnimation *rotation=(id)[pointerTest.pointerArrow animationForKey:@"pointerRotation"];
-        assert(rotation && fabs([rotation.toValue doubleValue]-[rotation.fromValue doubleValue])<=M_PI);
-        assert([pointerTest.pointerView.layer animationForKey:@"pointerMovement"]);
-        assert(NSEqualPoints(pointerTest.lastPointer,NSMakePoint(-0.5,-0.01)));
-        [pointerTest movePointerTo:NSZeroPoint];
-        assert(![pointerTest.pointerArrow animationForKey:@"pointerRotation"]);
-    }
-    atomic_store(&g_settingPointerStyle,savedStyle);
-    NSArray *desktop=shortcutEntriesForMask(32);
-    assert(desktop.count==1);
-    RingEntry *desktopEntry=desktop.firstObject;
-    assert(desktopEntry.minimizesAllWindows && desktopEntry.isShortcut && desktopEntry.icon);
-    assert(!desktopEntry.opensNewChromeTab && !desktopEntry.folderPath.length);
-    atomic_store(&g_persistentShortcutMask,32);
-    assert(entriesWithPersistentShortcuts(normal).count==normal.count+1);
+    NSArray *appsAndSettings=shortcutEntriesForMask(32|64);
+    RingEntry *settingsShortcut=appsAndSettings.lastObject;
+    assert(settingsShortcut.isSettings && settingsShortcut.isShortcut);
+    NSURL *chromeApp=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.google.Chrome"];
+    assert(shortcutEntriesForMask(kShortcutAllMask).count==(chromeApp ? 5 : 3)+appsAndSettings.count);
+    if (appsAndSettings.count==2) assert([[appsAndSettings[0] folderPath] hasSuffix:@".app"]);
     NSArray *newTabs=shortcutEntriesForMask(24);
     NSURL *chromeURL=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.google.Chrome"];
     assert(newTabs.count==(chromeURL ? 2 : 0));
@@ -373,20 +342,20 @@ static void verifyPreview(LayoutPreview *preview) {
         assert(entriesWithPersistentShortcuts(permanent).count==permanent.count);
         g_ringView=preview.ring;
         g_standardRingEntries=permanent;
-        g_commandShortcutMode=NO;
+        g_shortcutSectionMode=NO;
         atomic_store(&g_shortcutMask,7);
-        setCommandShortcutMode(YES);
+        setShortcutSectionMode(YES);
         assert(g_windowEntries.count==3);
-        setCommandShortcutMode(NO);
+        setShortcutSectionMode(NO);
         assert(g_windowEntries==permanent && g_windowEntries.count==normal.count+2);
         g_ringView=savedRing; g_windowEntries=savedEntries;
-        g_standardRingEntries=savedStandard; g_commandShortcutMode=savedMode;
+        g_standardRingEntries=savedStandard; g_shortcutSectionMode=savedMode;
         atomic_store(&g_windowEntryCount,savedCount);
     }
     atomic_store(&g_persistentShortcutMask,savedPersistent);
     atomic_store(&g_shortcutMask,savedMask);
-    printf("Stalne prečice: bez duplikata, uklanjanje, novi Chrome/YouTube tab i povratak sa Cmd-a prolaze.\n");
-    printf("Poništavanje: šira zona sa histerezom. Cmd prečice poštuju izabrane opcije.\n");
+    printf("Prečice: bez duplikata, uklanjanje, novi Chrome/YouTube tab i povratak na prozore prolaze.\n");
+    printf("Poništavanje: šira zona sa histerezom. Prečice poštuju izabrane opcije.\n");
     MTTouch contacts[4]={0};
     for (int i=0;i<4;i++) {
         contacts[i].state=MTTouchStateTouching;
@@ -434,6 +403,14 @@ static void verifyPreview(LayoutPreview *preview) {
         atomic_store(&g_gestureActive,false);
         atomic_store(&g_gestureEnding,false);
         ringTouchCallback(NULL,NULL,0,0,0);
+        // Focus and clicks must pass immediately after lift, while the short
+        // scroll guard is still active. This repeats for every gesture.
+        assert(atomic_load(&g_scrollSuppressionActive));
+        assert(filterScrollDuringRing(NULL,kCGEventMouseMoved,motion,NULL)==motion);
+        CGEventRef click=CGEventCreateMouseEvent(NULL,kCGEventLeftMouseDown,CGPointZero,kCGMouseButtonLeft);
+        assert(filterScrollDuringRing(NULL,kCGEventLeftMouseDown,click,NULL)==click);
+        CFRelease(click);
+        assert(filterScrollDuringRing(NULL,kCGEventScrollWheel,scroll,NULL)==NULL);
         // Inercija starog skrola ostaje blokirana i posle isteka kratke zaštite.
         atomic_store(&g_scrollSuppressionUntilNanos,0);
         CGEventSetIntegerValueField(scroll,kCGScrollWheelEventMomentumPhase,kCGMomentumScrollPhaseContinue);
@@ -479,18 +456,17 @@ static void verifyPreview(LayoutPreview *preview) {
         assert(!suppressTouchFrameAfterFourFingers(3, &waiting));
     }
     printf("Četiri prsta: oporavak nakon jednog praznog frejma i 20 ponavljanja prolaze.\n");
-    assert(!shortcutSectionWanted(ShortcutTriggerNone, YES, YES));
-    assert(shortcutSectionWanted(ShortcutTriggerCommand, YES, NO));
-    assert(!shortcutSectionWanted(ShortcutTriggerCommand, NO, YES));
-    assert(shortcutSectionWanted(ShortcutTriggerFourFingers, NO, YES));
-    assert(!shortcutSectionWanted(ShortcutTriggerFourFingers, YES, NO));
-    assert(shortcutSectionWanted(ShortcutTriggerBoth, NO, YES));
-    assert(shortcutSectionWanted(ShortcutTriggerBoth, YES, NO));
-    assert(!shortcutSectionWanted(ShortcutTriggerBoth, NO, NO));
+    assert(!shortcutSectionWanted(ShortcutTriggerNone, YES));
+    assert(shortcutSectionWanted(ShortcutTriggerFourFingers, YES));
+    assert(!shortcutSectionWanted(ShortcutTriggerFourFingers, NO));
     assert(fourFingersCancelOpenMenu(ShortcutTriggerNone));
-    assert(fourFingersCancelOpenMenu(ShortcutTriggerCommand));
     assert(!fourFingersCancelOpenMenu(ShortcutTriggerFourFingers));
-    assert(!fourFingersCancelOpenMenu(ShortcutTriggerBoth));
+    assert(fourFingersStartGesture(ShortcutTriggerFourFingers, 1, 4, NO, NO));
+    assert(fourFingersStartGesture(ShortcutTriggerFourFingers, 0, 5, NO, NO));
+    assert(!fourFingersStartGesture(ShortcutTriggerFourFingers, 3, 4, NO, NO));
+    assert(!fourFingersStartGesture(ShortcutTriggerFourFingers, 1, 4, YES, NO));
+    assert(!fourFingersStartGesture(ShortcutTriggerFourFingers, 1, 4, NO, YES));
+    assert(!fourFingersStartGesture(ShortcutTriggerNone, 1, 4, NO, NO));
     int savedTrigger=atomic_load(&g_settingShortcutTrigger);
     atomic_store(&g_settingShortcutTrigger, ShortcutTriggerFourFingers);
     atomic_store(&g_gestureActive, false);
@@ -506,7 +482,7 @@ static void verifyPreview(LayoutPreview *preview) {
     assert(atomic_load(&g_fourFingerShortcutHeld));
     ringTouchCallback(NULL, contacts, 3, 0, 0);
     assert(atomic_load(&g_fourFingerShortcutHeld) && atomic_load(&g_gestureActive));
-    atomic_store(&g_settingShortcutTrigger, ShortcutTriggerCommand);
+    atomic_store(&g_settingShortcutTrigger, ShortcutTriggerNone);
     ringTouchCallback(NULL, contacts, 4, 0, 0);
     assert(!atomic_load(&g_gestureActive) && !atomic_load(&g_fourFingerShortcutHeld));
     atomic_fetch_add(&g_gestureGeneration, 1);
@@ -515,7 +491,7 @@ static void verifyPreview(LayoutPreview *preview) {
     ringTouchCallback(NULL, NULL, 0, 0, 0);
     showSystemCursorAfterGesture();
     atomic_store(&g_settingShortcutTrigger, savedTrigger);
-    printf("Poseban meni: Cmd, četiri prsta, oba ili ništa; četvrti prst ne gasi gestu kad otvara meni.\n");
+    printf("Poseban meni: četiri prsta ili isključeno; četvrti prst ne gasi gestu kad otvara meni.\n");
     preview.shapeControl.selectedSegment=0;
     [preview rebuild:5];
     RingEntry *arriving=preview.ring.entries.lastObject;
@@ -626,6 +602,58 @@ static void verifyPreview(LayoutPreview *preview) {
         }
         printf("%.0f×%.0f: horizontalni, uspravni i mešoviti snimci; 1-16 kartica, proporcionalni snimci i tačni smerovi izbora, svaki izbor bez preklapanja.\n",size.width,size.height);
     }
+    verifyGridLayout();
+}
+
+// Grid: every card on screen, no overlap with the selected card enlarged, and
+// moving the cursor onto a card's cell picks that card.
+static void verifyGridLayout(void) {
+    atomic_store(&g_settingRingLayout, false);
+    NSArray<NSValue *> *screens=@[[NSValue valueWithSize:NSMakeSize(1440,900)],
+                                  [NSValue valueWithSize:NSMakeSize(1996,1248)]];
+    for (NSValue *screenValue in screens) {
+        NSSize screen=screenValue.sizeValue;
+        for (NSUInteger count=1;count<=60;count++) {
+            NSMutableArray *entries=[NSMutableArray array];
+            for (NSUInteger i=0;i<count;i++) [entries addObject:[RingEntry new]];
+            NSArray<NSValue *> *rects=gridCardLayout(entries,screen);
+            assert(rects.count==count);
+            for (NSUInteger i=0;i<count;i++) {
+                NSRect a=rects[i].rectValue;
+                NSRect big=NSInsetRect(a,-NSWidth(a)*(kGridSelectedScale-1)/2,-NSHeight(a)*(kGridSelectedScale-1)/2);
+                assert(NSContainsRect(NSMakeRect(0,0,screen.width,screen.height),big));
+                for (NSUInteger j=i+1;j<count;j++) assert(!NSIntersectsRect(big,rects[j].rectValue));
+                double x,y;
+                gridCellOfIndex((NSInteger)i,(NSInteger)count,&x,&y);
+                assert(gridIndexAt(x,y,(NSInteger)count)==(NSInteger)i);
+                // Name order: left to right, then the next row down.
+                if (i) {
+                    NSRect p=rects[i-1].rectValue;
+                    assert(NSMidX(a)>NSMidX(p) || NSMidY(a)<NSMidY(p));
+                }
+            }
+            snapGridCursor(0,(NSInteger)count);
+            assert(pointerSelection((NSInteger)count,-1)==0);
+            if(count>1) {
+                double x,y; gridCellOfIndex(1,(NSInteger)count,&x,&y);
+                double x0,y0; gridCellOfIndex(0,(NSInteger)count,&x0,&y0);
+                g_gridX=x0+(x-x0)*0.51; g_gridY=y0+(y-y0)*0.51;
+                assert(pointerSelection((NSInteger)count,0)==1);
+                assert(pointerSelection((NSInteger)count,1)==1); // No attraction to the previous card.
+                assert(fabs(g_gridX-(x0+(x-x0)*0.51))<0.00001);
+                snapGridCursor(0,(NSInteger)count);
+            }
+            moveRingPointer(0.01,0,(NSInteger)count);
+            assert(pointerSelection((NSInteger)count,0)==0); // Small drift keeps the card.
+            moveRingPointer(0.025,0,(NSInteger)count);
+            NSInteger cols,rows; gridShape((NSInteger)count,&cols,&rows);
+            assert(pointerSelection((NSInteger)count,0)==(cols>1 ? 1 : 0));
+            moveRingPointer(-0.035,-0.035,(NSInteger)count);
+            assert(pointerSelection((NSInteger)count,-1)==(rows>1 ? cols : 0));
+        }
+        printf("%.0f×%.0f: grid sa 1-60 kartica, bez preklapanja, izbor prati ćelije.\n",screen.width,screen.height);
+    }
+    atomic_store(&g_settingRingLayout, true);
 }
 
 // Provera stvarnih asinhronih završetaka, bez zamene stanja ručno.
@@ -637,6 +665,7 @@ static void waitForInputCondition(BOOL (^condition)(void)) {
 }
 
 static void verifyInputLifecycle(LayoutPreview *preview) {
+    atomic_store(&g_settingShortcutTrigger,ShortcutTriggerNone); // This scenario tests four-finger cancellation.
     g_windowEntries=preview.ring.entries;
     atomic_store(&g_windowEntryCount,(int)g_windowEntries.count);
     g_windowScanQueue=dispatch_queue_create("touchpad.test.scan",DISPATCH_QUEUE_SERIAL);
@@ -674,7 +703,8 @@ static void verifyInputLifecycle(LayoutPreview *preview) {
     }
     NSMutableArray *many=[NSMutableArray array];
     for (int i=0;i<37;i++) {
-        RingEntry *entry=[RingEntry new]; entry.windowTitle=[NSString stringWithFormat:@"Tab %d",i];
+        RingEntry *entry=[RingEntry new]; entry.windowTitle=[NSString stringWithFormat:@"Test card %d",i];
+        entry.isSettings=YES; // Synthetic cards stay live without requiring real application windows.
         entry.icon=[NSImage imageNamed:NSImageNameFolder]; [many addObject:entry];
     }
     g_windowEntries=many;
@@ -684,16 +714,15 @@ static void verifyInputLifecycle(LayoutPreview *preview) {
     assert(g_windowEntries.count==10 && g_standardRingEntries.count==37 && !g_ringPageLabel.hidden);
     changeRingPage(1);
     assert(g_ringPage==1 && g_windowEntries.firstObject==many[10] && g_selectedIndex==-1);
-    assert(!atomic_load(&g_quickTapEligible));
-    setCommandShortcutMode(YES); assert(g_commandShortcutMode && g_ringPageLabel.hidden);
-    setCommandShortcutMode(NO); assert(!g_commandShortcutMode && !g_ringPageLabel.hidden);
+    setShortcutSectionMode(YES); assert(g_shortcutSectionMode && g_ringPageLabel.hidden);
+    setShortcutSectionMode(NO); assert(!g_shortcutSectionMode && !g_ringPageLabel.hidden);
     changeRingPage(1); changeRingPage(1); changeRingPage(1); changeRingPage(1);
     assert(g_ringPage==3 && g_windowEntries.count==7 && g_windowEntries.firstObject==many[30]);
     g_selectedIndex=0;
     ringTouchCallback(NULL,NULL,0,0,0);
     waitForInputCondition(^BOOL{ return !atomic_load(&g_gestureActive) && !atomic_load(&g_ringOverlayVisible); });
     assert(g_windowEntries.count==37 && g_standardRingEntries==nil);
-    printf("Stranice u stvarnom meniju: 37 kartica, reset izbora, Cmd i zatvaranje prolaze.\n");
+    printf("Stranice u stvarnom meniju: 37 kartica, reset izbora, prečice i zatvaranje prolaze.\n");
     printf("Stvarni asinhroni tok: 12 ciklusa, brz/spor povratak sa 1/2 prsta i 4 -> 3 prolaze.\n");
 }
 
@@ -998,6 +1027,75 @@ int main(int argc,const char *argv[]) {
             }
             return 0;
         }
+        if ([args containsObject:@"--verify-system-gestures"] || [args containsObject:@"--preview-system-gestures"]) {
+            verifySystemGestureGate(argument(@"--render-gesture-warning"));
+            if ([args containsObject:@"--preview-system-gestures"]) [NSApp run];
+            return 0;
+        }
+        if ([args containsObject:@"--verify-grid-glow"]) {
+            SectorGlowView *glow=[[SectorGlowView alloc] initWithFrame:NSMakeRect(0,0,800,500)];
+            [glow pointBlobAt:NSMakePoint(400,250) motion:NSZeroPoint radius:150];
+            CFTimeInterval now=CACurrentMediaTime();
+            [glow stepBlobAtTime:now delta:1.0/60];
+            CALayer *blob=glow.layer.sublayers.lastObject;
+            assert(fabs(blob.affineTransform.a-1)<0.001 && fabs(blob.affineTransform.d-1)<0.001);
+            [glow pointBlobAt:NSMakePoint(450,250) motion:NSMakePoint(0.01,0) radius:150];
+            now=CACurrentMediaTime();
+            for(int i=0;i<4;i++) [glow stepBlobAtTime:now+i/120.0 delta:1.0/120];
+            assert(blob.affineTransform.a>1.1 && blob.affineTransform.d<1);
+            assert(blob.position.x==450); // The cursor is never attracted to the old card.
+            NSString *folder=argument(@"--render-glow");
+            void (^render)(NSString *)=^(NSString *name) {
+                if (!folder) return;
+                NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:800 pixelsHigh:500 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+                CGContextRef ctx=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap].CGContext;
+                CGContextSetRGBFillColor(ctx,0.055,0.06,0.07,1);
+                CGContextFillRect(ctx,CGRectMake(0,0,800,500));
+                [glow.layer renderInContext:ctx];
+                assert([[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[folder stringByAppendingPathComponent:name] atomically:YES]);
+            };
+            render(@"2026-11-04-grid-svetlo-pokret.png");
+            for(int i=0;i<60;i++) [glow stepBlobAtTime:now+0.2+i/60.0 delta:1.0/60];
+            assert(fabs(blob.affineTransform.a-1)<0.001 && fabs(blob.affineTransform.d-1)<0.001);
+            render(@"2026-11-04-grid-svetlo-mirno.png");
+            [glow pointBlobAt:NSMakePoint(450,300) motion:NSMakePoint(0,0.01) radius:150];
+            [glow stepBlobAtTime:CACurrentMediaTime() delta:1.0/60];
+            assert(blob.affineTransform.b>1 && fabs(blob.affineTransform.a)<0.001);
+            [glow hideAnimated:NO];
+            assert(blob.opacity==0);
+            render(@"2026-11-04-grid-svetlo-pre.png");
+            printf("Grid light: round at rest, stretches along motion, follows selection, relaxes without new touch frames, hides on close.\n");
+            return 0;
+        }
+        if ([args containsObject:@"--verify-updates"]) {
+            __block int installs=0,restarts=0;
+            __block NSString *candidate=@"1.0.6";
+            __block BOOL fetchFails=NO,installFails=NO;
+            RingRelease *(^fetch)(NSError **)=^RingRelease *(NSError **error) {
+                if(fetchFails) { if(error)*error=[NSError errorWithDomain:@"test" code:1 userInfo:nil]; return nil; }
+                RingRelease *release=[RingRelease new]; release.version=candidate; return release;
+            };
+            BOOL (^install)(RingRelease *,NSError **)=^BOOL(RingRelease *release,NSError **error) {
+                installs++; if(installFails) { if(error)*error=[NSError errorWithDomain:@"test" code:2 userInfo:nil]; return NO; }
+                return YES;
+            };
+            void (^restart)(void)=^{ assert(installs>0); restarts++; };
+            assert(RingRunAutomaticUpdateCheck(@"1.0.6",fetch,install,restart,NULL)==RingAutomaticUpdateUnchanged);
+            candidate=@"1.0.5";
+            assert(RingRunAutomaticUpdateCheck(@"1.0.6",fetch,install,restart,NULL)==RingAutomaticUpdateUnchanged);
+            assert(installs==0 && restarts==0);
+            candidate=@"1.0.7";
+            assert(RingRunAutomaticUpdateCheck(@"1.0.6",fetch,install,restart,NULL)==RingAutomaticUpdateInstalled);
+            assert(installs==1 && restarts==1);
+            installFails=YES;
+            assert(RingRunAutomaticUpdateCheck(@"1.0.6",fetch,install,restart,NULL)==RingAutomaticUpdateFailed);
+            assert(installs==2 && restarts==1);
+            fetchFails=YES;
+            assert(RingRunAutomaticUpdateCheck(@"1.0.6",fetch,install,restart,NULL)==RingAutomaticUpdateFailed);
+            assert(installs==2 && restarts==1);
+            printf("Automatic updates: newer version installs then restarts; equal/older versions and failures never restart.\n");
+            return 0;
+        }
         if ([args containsObject:@"--verify-accessibility-notice"]) {
             NSTimeInterval now=2000000000;
             assert(accessibilityNoticeDue(NO,now,0));               // never shown
@@ -1023,11 +1121,56 @@ int main(int argc,const char *argv[]) {
             printf("Accessibility notice: once a day without permission, Open Settings and Later, focus stays with the front app.\n");
             return 0;
         }
-        if ([args containsObject:@"--verify-system-gestures"] || [args containsObject:@"--preview-system-gestures"]) {
-            verifySystemGestureGate(argument(@"--render-gesture-warning"));
-            if ([args containsObject:@"--preview-system-gestures"]) [NSApp run];
+        if ([args containsObject:@"--verify-settings"]) {
+            g_settingsMenu=[SettingsMenu new];
+            raiseSettingsWindow();
+            assert(settingsEntryIfVisible()!=nil); // Closed settings can open from a shortcut.
+            NSWindow *settings=[g_settingsMenu valueForKey:@"window"];
+            NSMutableArray<NSView *> *views=[NSMutableArray arrayWithObject:settings.contentView];
+            BOOL versionVisible=NO, logsVisible=NO, quitVisible=NO, ringVisible=NO;
+            NSButton *mouse=nil, *quit=nil;
+            while(views.count) {
+                NSView *view=views.lastObject; [views removeLastObject];
+                if([view isKindOfClass:NSButton.class]) {
+                    NSString *title=((NSButton *)view).title;
+                    assert(![title hasPrefix:@"Update"]);
+                    if([title isEqualToString:@"Logs"]) logsVisible=YES;
+                    if([title isEqualToString:@"Quit"]) { quitVisible=YES; quit=(NSButton *)view; }
+                    if([title isEqualToString:@"Record mouse button"] || [title hasPrefix:@"Mouse:"] || [title hasPrefix:@"Press a mouse"]) mouse=(NSButton *)view;
+                    if([title isEqualToString:@"Ring"]) ringVisible=YES;
+                }
+                if([view isKindOfClass:NSTextField.class] && [((NSTextField *)view).stringValue hasPrefix:@"Version "]) versionVisible=YES;
+                [views addObjectsFromArray:view.subviews];
+            }
+            assert(!versionVisible && !logsVisible && quitVisible && ringVisible);
+            assert(mouse && quit && mouse.superview==quit.superview);
+
+            raiseSettingsWindow();
+            assert(settingsEntryIfVisible()!=nil); // Repeated picks must not toggle it closed.
+            [settings performClose:nil];
+            assert(settingsEntryIfVisible()==nil);
+            raiseSettingsWindow();
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            assert(settingsEntryIfVisible()!=nil);
+            // Opening the window must not leave Titles (or any row) as first responder.
+            assert(![settings.firstResponder isKindOfClass:NSButton.class]);
+            NSRunningApplication *target=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.google.Chrome"].firstObject;
+            if(target) {
+                // Pick another app immediately after opening settings, before
+                // its deferred activation fires; focus must stay with the pick.
+                [settings performClose:nil];
+                raiseSettingsWindow();
+                yieldSettingsFocus();
+                activateApplication(target);
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+                assert(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==target.processIdentifier);
+                assert(settingsEntryIfVisible()!=nil);
+            }
+            [settings performClose:nil];
+            printf("Settings: open, repeat, reopen and immediate switch to Chrome with settings still visible pass.\n");
             return 0;
         }
+        if ([args containsObject:@"--grid"]) atomic_store(&g_settingRingLayout,false);
         if ([args containsObject:@"--no-titles"]) atomic_store(&g_settingCardTitles,CardTitlesNone);
         if ([args containsObject:@"--no-thumbnails"]) atomic_store(&g_settingThumbnails,false);
         CGFloat width=argument(@"--width") ? argument(@"--width").doubleValue : 1100;
@@ -1083,7 +1226,7 @@ int main(int argc,const char *argv[]) {
         };
         [preview rebuild:argument(@"--count") ? argument(@"--count").integerValue : 5];
         if ([args containsObject:@"--shortcuts"]) {
-            preview.ring.entries=commandShortcutEntries();
+            preview.ring.entries=shortcutSectionEntries();
             preview.ring.layoutEntries=nil;
             [preview.ring updateCardLayersAnimated:NO refreshContents:YES];
             [preview.ring updateHubAnimated:NO];
@@ -1092,13 +1235,19 @@ int main(int argc,const char *argv[]) {
         if ([args containsObject:@"--verify-logs"]) { verifyDiagnosticLogging(); return 0; }
         if ([args containsObject:@"--verify-input"]) { verifyInputLifecycle(preview); return 0; }
         if ([args containsObject:@"--verify"]) { verifyPreview(preview); return 0; }
+        if ([args containsObject:@"--grid"]) {
+            preview.ring.layer.backgroundColor=NSColor.clearColor.CGColor;
+            SectorGlowView *glow=[[SectorGlowView alloc] initWithFrame:preview.ring.bounds];
+            [preview.window.contentView addSubview:glow positioned:NSWindowBelow relativeTo:preview.ring];
+            preview.ring.glowView=glow;
+            double x=argument(@"--cursor-x") ? argument(@"--cursor-x").doubleValue : 0;
+            double y=argument(@"--cursor-y") ? argument(@"--cursor-y").doubleValue : 0;
+            preview.ring.selectedIndex=gridIndexAt(x,y,(NSInteger)preview.ring.entries.count);
+            [preview.ring movePointerTo:NSMakePoint(x,y)];
+            [glow stepBlobAtTime:CACurrentMediaTime()+1 delta:1];
+        }
         NSString *output=argument(@"--render");
         if (output) { renderPreview(preview.ring,output); return 0; }
-        if ([args containsObject:@"--test-hide-windows"]) {
-            NSButton *desktopTest=[NSButton buttonWithTitle:@"Spusti sve prozore" target:preview.ring action:@selector(testDesktop:)];
-            desktopTest.frame=NSMakeRect(20,20,160,32);
-            [preview.window.contentView addSubview:desktopTest];
-        }
         [preview.window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
         [NSApp run];

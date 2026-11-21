@@ -13,7 +13,7 @@ na sredini ekrana se otvara kružni meni sa karticama otvorenih prozora i
 Chrome tabova (sa sličicama). Pomeranjem prstiju bira se kartica, a podizanjem
 prstiju aplikacija prelazi na izabrani prozor.
 
-Aplikacija radi u gornjoj traci (ikonica šake), nema ikonicu u Dock-u i
+Aplikacija radi u pozadini, bez ikonice u gornjoj traci i u Dock-u, i
 instalira se kao `/Applications/Touchpad Switcher.app` (bundle ID
 `com.milev.touchpad-switcher`, trenutna verzija 1.0.6).
 
@@ -35,9 +35,9 @@ preko Accessibility (AX) API-ja, a Chrome tabove preko AppleScript-a
 
 | dozvola | čemu služi |
 |---|---|
-| Screen Recording | sličice prozora na karticama i zamućena pozadina menija |
+| Screen Recording | sličice prozora i uvećanje pozadine, samo kada su snimci na karticama uključeni |
 | Accessibility (na macOS-u 27: Device Control and Data Access) | precizniji prelazak na prozor, Finder i Terminal tabovi, događaji prozora, aktivacija mišem, „Spusti sve prozore” |
-| Automation → Google Chrome | spisak Chrome tabova, izbor taba, pravila za video |
+| Automation → Google Chrome | spisak Chrome tabova, izbor taba |
 
 Posle uključivanja Screen Recording ili Accessibility dozvole aplikaciju treba
 ponovo pokrenuti. Dozvole ostaju posle ažuriranja, jer se aplikacija uvek
@@ -69,8 +69,7 @@ ukloni.
    najbližu karticu; izabrana kartica se uveća. Pokret ima ubrzanje kao miš:
    spor pokret je precizan, brz prebacuje na drugu stranu kruga.
 3. **Podigni prste** (dovoljno je da ostanu jedan ili dva). Aplikacija prelazi
-   na izabrani prozor ili tab, a kartica se animirano uveća do pravog položaja
-   prozora.
+   na izabrani prozor ili tab.
 
 Ostala pravila geste:
 
@@ -101,60 +100,48 @@ Sličice se snimaju u smanjenoj rezoluciji i čuvaju samo u memoriji. Snimaju se
 prozori sa trenutnog desktopa; Chrome tab koji nikad nije bio vidljiv prikazuje
 ikonicu sajta dok ga korisnik ne otvori.
 
+Kada isključite „Window previews”, prikazuju se samo ikonice u
+kompaktnom prstenu. Sličice se ne učitavaju, prozori i pozadina se ne snimaju
+i Screen Recording dozvola nije potrebna. Zamućenje i zatamnjenje ostaju.
+
 ### Meni prečica
 
-U Podešavanjima > Prečice bira se kako se otvara poseban meni prečica: nema ga,
-dok se drži **Cmd**, dok je dodat **četvrti prst**, ili oba (podrazumevano Cmd).
-Prečice: Downloads, Desktop, Documents, novi Chrome tab, novi YouTube tab i
-**Spusti sve prozore** (minimizuje sve prozore preko Accessibility-ja). Svaka
-prečica može da se prikaže u posebnom meniju (**Meni**) i/ili stalno među
-prozorima (**Stalno**).
+Uz **Shortcuts with 4 fingers**, dodavanje četvrtog prsta (ili spuštanje četiri
+odjednom) otvara meni prečica: Downloads, Desktop, Documents, New Chrome tab,
+New YouTube tab, **Apps** (sistemski prikaz aplikacija, ranije Launchpad) i
+**Settings** (podešavanja ove aplikacije). Podizanje četvrtog prsta vraća prozore.
 
 ### Aktivacija mišem
 
-U panelu ikonice šake, pod **Aktivacija mišem**, klik na **Snimi dugme** i
-pritisak na dugme miša (Esc otkazuje, **Isključi** gasi). Drži dugme, pomeri miš
+U podešavanjima, klik na **Record mouse button** i
+pritisak na dugme miša. Dugme zatim pokazuje snimljeno dugme; klik pa Esc ga briše. Drži dugme, pomeri miš
 ka kartici i pusti. Logi bočna dugmad (Back/Forward) rade na klik: klik otvara
 meni, isto dugme ili levi klik bira. Potrebna je Accessibility dozvola.
 
 ## Podešavanja
 
-Klik na ikonicu šake u gornjoj traci otvara prozor podešavanja (zatvara se na
+Ponovno pokretanje aplikacije (Spotlight ili `/Applications`) otvara prozor podešavanja (zatvara se na
 Esc, Cmd+W ili klik van prozora). Podešavanja se čuvaju u
 `defaults read com.milev.touchpad-switcher`.
 
 | podešavanje | podrazumevano |
 |---|---|
-| Kartice: prozori i tabovi, ili samo aplikacije | prozori i tabovi |
-| Naslovi na karticama, vidljiv pokazivač, zvuci | isključeno |
-| Zamućenje pozadine | 20 |
-| Boja pokazivača i svetla (boja sistema ili belo) | boja sistema |
-| Svetlo u smeru prstiju | uključeno |
-| Pozadina iza kartica (boja i jačina 0 do 90%) | skoro crna, 50% |
-| Uvećanje pozadine (paralaksa, 0 do 25%) | 5% |
-| Trenutni prozor ili tab u centru | isključeno |
-| Finder tabovi jednog prozora kao jedna kartica | isključeno |
-| Snimci prozora na karticama | uključeno |
-| Ikonice sajtova na Chrome karticama | uključeno |
-| Ikonice aplikacija na karticama | uključeno |
-| Izabrana kartica se uveća do prozora (zum) | uključeno |
-| Prečice (meni prečica, Meni / Stalno) | Cmd, stalne prečice isključene |
-| Aktivacija mišem, držanje dugmeta | isključeno, držanje uključeno |
-| Video u Chrome-u (vidi niže) | većina isključena |
-| Sakrij ikonicu iz gornje trake | isključeno |
-| Pokreni pri uključivanju računara | uključeno |
+| Tabs as one app (Chrome ostaje po prozoru) | isključeno |
+| Ring: kartice u krugu, isključeno daje mrežu preko celog ekrana, po nazivu; u mreži tri prsta pomeraju izbor levo, desno, gore i dole, a izbor počinje na prozoru ispred | uključeno |
+| Window previews | uključeno |
+| Titles (na svim karticama ili nijednoj) | isključeno |
+| Shortcuts with 4 fingers | uključeno |
+| Start at login | uključeno |
+| Record mouse button (jedno dugme: pokazuje snimljeno, klik pa Esc briše) | nije snimljeno |
+
+U mreži pomeranje od 3,5% širine trackpada prelazi jednu karticu; brzina je konstantna, bez ubrzanja. Isto važi za meni prečica sa četiri prsta. Meko belo svetlo slobodno prati prste preko celog ekrana: u pokretu se izdužuje, u mirovanju ostaje kružno na mestu zaustavljanja. Uvećava se kartica čiji je centar najbliži svetlu, bez privlačenja na kartice.
+
+Fiksno, bez podešavanja: nema ikonice u gornjoj traci (podešavanja se otvaraju ponovnim pokretanjem aplikacije), Cmd ne otvara prečice, bez male ikonice na karticama (ikonica izabrane aplikacije ili sajta je u centru), trenutni prozor nije u centru, Finder tabovi jednog prozora su jedna kartica, pokazivač je nevidljiv, svetlo u smeru prstiju uvek uključeno i belo, pozadina
+zatamnjena 50%, zamućenje 20 i uvećanje pozadine 5%. Zum izabrane kartice,
+zvučni efekti, pravila za video u Chrome-u i prikaz prozora uživo su uklonjeni (2026-11-04). Aplikacija i podešavanja su na engleskom.
 
 Sakrivena ikonica se vraća kad se aplikacija ponovo otvori (Spotlight ili
-`/Applications`). Zum se ne radi za minimizovane i skrivene prozore, prozore na
-drugom desktopu i kad je uključeno **Reduce motion**.
-
-### Video u Chrome-u
-
-Opciona pravila (`ring_media.m`): zaustavi video kad napustiš tab ili Chrome,
-pokreni ga ponovo pri povratku, pokreni i ručno pauziran video, važi i za klik
-na tab i prečice, zaustavi samo ako novi tab ima video, i posle duže pauze
-vrati 2 do 5 s unazad. Za ovo u Chrome-u treba uključiti
-**View > Developer > Allow JavaScript from Apple Events**.
+`/Applications`).
 
 ## Instalacija
 
@@ -172,17 +159,23 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
 
 ### Ažuriranje
 
-- u aplikaciji: ikonica šake > **Ažuriraj** (preuzima ZIP poslednjeg GitHub
-  izdanja, lokalni klon nije potreban),
-- dupli klik na `Ažuriraj.command`, ili `make update` (git pull, ponovno
-  pravljenje i pokretanje).
+Instalirana aplikacija automatski proverava poslednje GitHub izdanje pri pokretanju
+(posle oko 5 sekundi) i svakih 15 minuta, nezavisno od prozora podešavanja.
+Kad pronađe noviju verziju, odmah preuzima i instalira ZIP. Ponovno pokretanje
+sačeka završetak aktivnog gesta ili snimanja dugmeta miša. Podešavanja ne
+prikazuju verziju, dugme za ažuriranje ni status. Neuspeh se beleži u sistemskom
+logu, a naredna provera ponavlja pokušaj; postojeća aplikacija ostaje pokrenuta.
+Razvojne kopije i test-alat ne pokreću automatska ažuriranja.
+
+`Ažuriraj.command` i `make update` ostaju ručne razvojne komande (git pull,
+ponovno pravljenje i pokretanje).
 
 ### Make ciljevi
 
 | cilj | šta radi |
 |---|---|
-| `make touchpad_ring_test` | kompajlira aplikaciju u `Touchpad Switcher.app` i potpisuje je |
-| `make ring-test` | kompajlira i pokreće iz foldera |
+| `make build` ili `make touchpad_ring_test` | kompajlira aplikaciju u `Touchpad Switcher.app` i potpisuje je |
+| `make run` ili `make ring-test` | kompajlira i pokreće iz foldera |
 | `make install-ring` | instalira u `/Applications` |
 | `make update` | git pull, instalacija i pokretanje nove verzije |
 | `make dist` | univerzalni binarni fajl (arm64 + x86_64) u `dist/Touchpad Switcher.zip` |
@@ -191,7 +184,7 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
 
 ## Dijagnostika
 
-- Podešavanja > **Otvori logove** otvara `~/Library/Logs/TouchpadSwitcher/`.
+- Dnevnik je u `~/Library/Logs/TouchpadSwitcher/`. Podešavanja ga ne otvaraju.
   `events.jsonl` beleži gestove, izbor, dozvole i rezultat prelaska (bez naslova
   stranica i URL-ova), rotira se na 4 MB.
 - Praćenje uživo: `tail -F ~/Library/Logs/TouchpadSwitcher/events.jsonl`.
@@ -235,8 +228,7 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
 | `ring_spaces.m` | Space-ovi (SkyLight) |
 | `ring_accessibility_notice.m` | prozor koji nudi Accessibility dozvolu |
 | `ring_window_events.m` | događaji prozora preko AXObserver-a i NSWorkspace-a umesto čestih provera |
-| `ring_zoom.m` | zum izabrane kartice do prozora |
-| `ring_media.m` | pravila za video u Chrome-u |
+| `ring_zoom.m` | kursor prati izabrani prozor na drugi ekran |
 | `ring_favicons.m` | ikonice sajtova |
 | `ring_update.m` | provera i instalacija novih izdanja sa GitHub-a |
 | `ring_test_recording.m` | snimanje ekrana za automatske testove |
@@ -244,11 +236,3 @@ pravi aplikaciju za procesor ovog računara, potpisuje je, stavlja u
 | `tools/` | pregled rasporeda (`ring_layout_preview.m`) i generator ikonice aplikacije |
 
 Novi modul se dodaje u `RING_MODULES` u `Makefile`-u.
-
-### Stari prototip
-
-`touchpad_switcher.m`, `touchpad_switcher.py` i `config.json` su prva verzija
-ideje (septembar 2026): aplikacije iz Dock-a mapirane na zone/tastere na gornjoj
-ivici trackpada, sa zaključavanjem kursora. Taj pristup je napušten i ne ulazi u
-aplikaciju; `make build` / `make run` ga i dalje kompajliraju, a
-`PLAN_AND_STATUS.md` opisuje njegovo stanje.

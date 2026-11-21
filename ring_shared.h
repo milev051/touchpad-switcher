@@ -3,7 +3,6 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <stdatomic.h>
-#import "ring_media.h"
 #import "ring_update.h"
 
 @interface RingEntry : NSObject
@@ -16,7 +15,6 @@
 @property(nonatomic) BOOL isSettings;
 @property(nonatomic) BOOL isShortcut;
 @property(nonatomic) BOOL opensNewChromeTab;
-@property(nonatomic) BOOL minimizesAllWindows;
 @property(nonatomic) BOOL isTab;
 @property(nonatomic) BOOL isSelectedTab;
 @property(nonatomic) NSUInteger tabIndex;
@@ -38,28 +36,21 @@
 #define kSettingsID CFSTR("com.milev.touchpad-switcher")
 typedef enum { CardTitlesAll = 0, CardTitlesFinderAndChrome = 1, CardTitlesNone = 2 } CardTitlesMode;
 extern _Atomic(int) g_settingCardTitles;
-extern RingMediaOptions g_mediaOptions;
 extern _Atomic(bool) g_settingFinderTabsOneCard;
 typedef enum { CardGroupingWindows = 0, CardGroupingApps = 1 } CardGrouping;
 extern _Atomic(int) g_settingCardGrouping;
-// Poseban meni prečica: nema ga, drži se Cmd, dodaje se četvrti prst, ili oba.
+// Poseban meni prečica: isključen ili aktiviran četvrtim prstom.
 typedef enum {
     ShortcutTriggerNone = 0,
-    ShortcutTriggerCommand = 1,
     ShortcutTriggerFourFingers = 2,
-    ShortcutTriggerBoth = 3,
 } ShortcutTrigger;
 extern _Atomic(int) g_settingShortcutTrigger;
 extern _Atomic(bool) g_settingHideMenuIcon;
-extern _Atomic(bool) g_settingSoundEffects;
-extern _Atomic(bool) g_settingPickZoom;
-// Mouse activation by holding the button and releasing it on a card. Off: one
-// click opens the ring and a second click (or a left click) picks the card.
-extern _Atomic(bool) g_settingMouseHoldToSelect;
 extern _Atomic(bool) g_settingShowSiteIcons;
 extern _Atomic(bool) g_settingShowAppIcons;
 // Window pictures on the cards. Off: cards show app icons and nothing is captured.
 extern _Atomic(bool) g_settingThumbnails;
+void thumbnailsSettingChanged(void);
 extern _Atomic(int) g_settingBlurRadius;
 extern _Atomic(int) g_settingBackdropZoom;
 extern _Atomic(bool) g_settingCurrentWindowInCenter;
@@ -69,13 +60,13 @@ extern _Atomic(bool) g_settingCurrentWindowInCenter;
 // kMouseActivationSwipeBack/Forward are the side buttons with Logi Options+'s
 // default Back/Forward assignment, which arrive as a synthetic swipe.
 extern _Atomic(int) g_settingMouseButton;
-typedef enum { PointerStyleArrow = 0, PointerStyleDot = 1, PointerStyleHidden = 2 } PointerStyle;
-extern _Atomic(int) g_settingPointerStyle;
 // Boja pokazivača i svetla iza kartica: akcentna boja
 // color from System Settings > Appearance, like the rest of macOS, or white.
 typedef enum { HighlightSystem = 0, HighlightWhite = 1 } HighlightColor;
 extern _Atomic(int) g_settingHighlightColor;
 extern _Atomic(bool) g_settingShowLight;
+// Cards on a ring around the center; off: a grid that fills the screen.
+extern _Atomic(bool) g_settingRingLayout;
 // The backdrop behind the cards: a color laid over the (blurred) screen.
 extern _Atomic(int) g_settingBackdropDimming;
 extern NSColor *g_backdropColor;
@@ -103,12 +94,11 @@ static NSString *const kMouseButtonLearnedNotification = @"TouchpadSwitcherMouse
 // Defined in touchpad_ring_test.m.
 extern _Atomic(bool) g_gestureActive;
 extern _Atomic(bool) g_mouseButtonLearning;
+extern _Atomic(uint64_t) g_mouseLearningEndedNanos;
+enum { kShortcutAllMask = 127 }; // Downloads, Desktop, Documents, Chrome tab, YouTube tab, Apps, Settings.
 extern _Atomic(unsigned) g_shortcutMask;
 extern _Atomic(unsigned) g_persistentShortcutMask;
 extern BOOL g_replacedRunningInstance;
-extern NSSound *g_selectSound;
-extern NSSound *g_activateSound;
-void playRingSound(NSSound *sound);
 void activateSelf(void);
 void scanWindowsNow(void);
 void refreshSystemGestureConflicts(void);
@@ -116,4 +106,3 @@ void persistMouseActivationSetting(int value);
 NSString *diagnosticDirectory(void);
 void applyShortcutSection(void);
 // The ring view rebuilds its pointer with the current settings on next open.
-void ringViewResetPointer(void);

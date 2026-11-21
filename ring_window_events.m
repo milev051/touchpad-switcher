@@ -29,6 +29,8 @@ static RingWindowChange changeForNotification(CFStringRef name) {
         return RingWindowChangeFrame;
     if (CFEqual(name, kAXFocusedWindowChangedNotification) || CFEqual(name, kAXMainWindowChangedNotification))
         return RingWindowChangeFocus | RingWindowChangeStructure;
+    if (CFEqual(name, kAXUIElementDestroyedNotification))
+        return RingWindowChangeStructure | RingWindowChangeClosed;
     return RingWindowChangeStructure;
 }
 

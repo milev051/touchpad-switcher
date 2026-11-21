@@ -6,7 +6,6 @@
 - (void)presentGestureConflict:(id)sender;
 - (void)updateGestureConflictNotice;
 - (void)dismissGestureConflict:(id)sender;
-- (void)showIcon;
 - (void)handleReopenEvent:(NSAppleEventDescriptor *)event withReplyEvent:(NSAppleEventDescriptor *)reply;
 @end
 extern SettingsMenu *g_settingsMenu;
@@ -21,3 +20,5 @@ NSUInteger currentSystemGestureConflicts(void);
 NSUInteger conflictsForTrackpadPreferences(NSDictionary *trackpad, NSDictionary *dock, NSDictionary *global);
 RingEntry *settingsEntryIfVisible(void);
 void raiseSettingsWindow(void);
+
+void yieldSettingsFocus(void);

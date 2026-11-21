@@ -1,6 +1,5 @@
 .DS_Store
 *.o
-/touchpad_switcher
 /touchpad_ring_test
 /Touchpad Switcher.app/Contents/MacOS/
 /Touchpad Switcher.app/Contents/_CodeSignature/

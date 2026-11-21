@@ -29,13 +29,13 @@ static NSData *download(NSURL *url, NSTimeInterval timeout, NSError **error) {
     [task resume];
     if (dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((timeout + 5) * NSEC_PER_SEC))) != 0) {
         [task cancel];
-        if (error) *error = updateError(@"GitHub nije odgovorio na vreme.");
+        if (error) *error = updateError(@"GitHub did not answer in time.");
         [session invalidateAndCancel];
         return nil;
     }
     [session finishTasksAndInvalidate];
     if (failure || status != 200 || !body.length) {
-        if (error) *error = failure ?: updateError([NSString stringWithFormat:@"GitHub je vratio HTTP %ld.", (long)status]);
+        if (error) *error = failure ?: updateError([NSString stringWithFormat:@"GitHub returned HTTP %ld.", (long)status]);
         return nil;
     }
     return body;
@@ -47,12 +47,12 @@ RingRelease *RingLatestRelease(NSError **error) {
     if (!data) return nil;
     NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
     if (![json isKindOfClass:[NSDictionary class]]) {
-        if (error) *error = updateError(@"GitHub nije vratio podatke o izdanju.");
+        if (error) *error = updateError(@"GitHub returned no release data.");
         return nil;
     }
     NSString *tag = json[@"tag_name"];
     if (![tag isKindOfClass:[NSString class]] || !tag.length) {
-        if (error) *error = updateError(@"Izdanje nema broj verzije.");
+        if (error) *error = updateError(@"The release has no version number.");
         return nil;
     }
     for (NSDictionary *asset in json[@"assets"] ?: @[]) {
@@ -66,7 +66,7 @@ RingRelease *RingLatestRelease(NSError **error) {
             return release;
         }
     }
-    if (error) *error = updateError(@"Izdanje nema ZIP aplikacije.");
+    if (error) *error = updateError(@"The release has no app ZIP.");
     return nil;
 }
 
@@ -88,7 +88,7 @@ static BOOL command(NSString *executable, NSArray<NSString *> *arguments, NSErro
     [task waitUntilExit];
     if (task.terminationStatus == 0) return YES;
     NSString *message = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (error) *error = updateError(message.length ? message : @"Instalacija nije uspela.");
+    if (error) *error = updateError(message.length ? message : @"Installation failed.");
     return NO;
 }
 
@@ -113,7 +113,7 @@ BOOL RingInstallRelease(RingRelease *release, NSError **error) {
     bundle = [NSBundle bundleWithPath:extracted];
     if (![bundle.bundleIdentifier isEqualToString:@"com.milev.touchpad-switcher"] ||
         ![bundle.infoDictionary[@"CFBundleShortVersionString"] isEqualToString:release.version]) {
-        if (error) *error = updateError(@"Preuzeta aplikacija ne odgovara izdanju.");
+        if (error) *error = updateError(@"The downloaded app does not match the release.");
         goto cleanup;
     }
     if (!command(@"/usr/bin/ditto", @[extracted, staged], error)) goto cleanup;
@@ -128,4 +128,44 @@ cleanup:
     [files removeItemAtPath:staged error:nil];
     if (success) [files removeItemAtPath:backup error:nil];
     return success;
+}
+
+RingAutomaticUpdateResult RingRunAutomaticUpdateCheck(NSString *current,
+    RingRelease *(^fetch)(NSError **), BOOL (^install)(RingRelease *, NSError **),
+    void (^relaunch)(void), NSError **error) {
+    RingRelease *release=fetch(error);
+    if (!release) return RingAutomaticUpdateFailed;
+    if (!RingVersionNewer(current,release.version)) return RingAutomaticUpdateUnchanged;
+    if (!install(release,error)) return RingAutomaticUpdateFailed;
+    relaunch();
+    return RingAutomaticUpdateInstalled;
+}
+
+void RingStartAutomaticUpdates(void (^relaunchWhenIdle)(void)) {
+    if (![NSBundle.mainBundle.bundlePath.stringByStandardizingPath isEqualToString:@"/Applications/Touchpad Switcher.app"]) return;
+    static dispatch_once_t once;
+    static dispatch_source_t timer;
+    dispatch_once(&once, ^{
+        dispatch_queue_t queue=dispatch_queue_create("touchpad.automatic-update",DISPATCH_QUEUE_SERIAL);
+        timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,queue);
+        dispatch_source_set_timer(timer,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),
+                                  15*60*NSEC_PER_SEC,10*NSEC_PER_SEC);
+        dispatch_source_set_event_handler(timer, ^{
+            @autoreleasepool {
+                NSString *current=NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"";
+                NSError *error=nil;
+                RingAutomaticUpdateResult result=RingRunAutomaticUpdateCheck(current,
+                    ^RingRelease *(NSError **failure) { return RingLatestRelease(failure); },
+                    ^BOOL(RingRelease *release,NSError **failure) { return RingInstallRelease(release,failure); },
+                    ^{ dispatch_async(dispatch_get_main_queue(),relaunchWhenIdle); }, &error);
+                if (result==RingAutomaticUpdateInstalled) {
+                    NSLog(@"[update] New version installed; restarting when the gesture ends.");
+                    dispatch_source_cancel(timer);
+                } else if (result==RingAutomaticUpdateFailed) {
+                    NSLog(@"[update] Automatic check failed: %@",error.localizedDescription ?: @"unknown error");
+                }
+            }
+        });
+        dispatch_resume(timer);
+    });
 }
