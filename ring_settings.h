@@ -18,6 +18,19 @@ extern NSUInteger (*g_systemGestureConflictReader)(void);
 NSUInteger currentSystemGestureConflicts(void);
 // Exposed for the layout preview's checks.
 NSUInteger conflictsForTrackpadPreferences(NSDictionary *trackpad, NSDictionary *dock, NSDictionary *global);
+// Why the mouse button cannot be recorded (pure; tested in the preview tool).
+typedef struct { BOOL tapActive, accessibility, inputMonitoring; } MouseInputState;
+typedef NS_ENUM(NSInteger, MouseLearnBlock) {
+    MouseLearnReady,
+    MouseLearnNeedsAccessibility,
+    MouseLearnNeedsInputMonitoring,
+    MouseLearnNeedsRestart,
+};
+MouseLearnBlock mouseLearnBlock(MouseInputState state);
+NSString *mouseLearnBlockName(MouseLearnBlock block);
+// Tests replace the reader and shorten the timeout.
+extern MouseInputState (*g_mouseInputStateReader)(void);
+extern NSTimeInterval g_mouseLearnTimeout;
 RingEntry *settingsEntryIfVisible(void);
 void raiseSettingsWindow(void);
 

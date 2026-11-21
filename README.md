@@ -118,6 +118,14 @@ pritisak na dugme miša. Dugme zatim pokazuje snimljeno dugme; klik pa Esc ga br
 ka kartici i pusti. Logi bočna dugmad (Back/Forward) rade na klik: klik otvara
 meni, isto dugme ili levi klik bira. Potrebna je Accessibility dozvola.
 
+Bez Accessibility filter ulaza (event tap) ne nastaje i dugme miša ne može da
+se pročita. Klik na Record mouse button tada ne čeka, nego ispod dugmeta
+pokazuje upozorenje i dugme za odgovarajući panel System Settings
+(Accessibility ili Input Monitoring). Dozvola data dok je prozor otvoren
+primećuje se za sekundu i tap se pravi bez restarta; ako su obe dozvole
+uključene a tap i dalje ne nastaje, nudi se Restart. Snimanje se prekida posle
+10 s bez pritiska.
+
 ## Podešavanja
 
 Ponovno pokretanje aplikacije (Spotlight ili `/Applications`) otvara prozor podešavanja (zatvara se na
@@ -212,6 +220,11 @@ ponovno pravljenje i pokretanje).
   koji je bio ispred ostaje ispred (`other_window_front_needs_accessibility`).
 - Bez Accessibility dozvole aplikacija pri startu, najviše jednom dnevno,
   nudi otvaranje System Settings (`ring_accessibility_notice.m`).
+- Snimanje dugmeta miša: `mouse_learn_unavailable` (razlog: accessibility,
+  input_monitoring, restart), `mouse_input_changed`, `mouse_learn_timeout`,
+  `mouse_learn_restart`; tap napravljen naknadno je `input_filter` sa
+  `retry:true`. Provere: `--test-mouse-learning` (u `make test`) i
+  `--verify-mouse-learning` (prozor sa lažnim dozvolama).
 - Test animacija bez trackpada: `defaults write com.milev.touchpad-switcher
   TestHooks -bool YES`, pa distribuirane notifikacije
   `com.milev.touchpad-switcher.test-pick` i `.test-record`

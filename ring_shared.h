@@ -103,6 +103,13 @@ void activateSelf(void);
 void scanWindowsNow(void);
 void refreshSystemGestureConflicts(void);
 void persistMouseActivationSetting(int value);
+// The input filter that also records mouse buttons (no event tap without
+// Accessibility). retryMouseInputTap starts it if it is missing.
+BOOL mouseInputTapActive(void);
+BOOL retryMouseInputTap(void);
+void logDiagnosticEvent(NSString *event, NSDictionary *details);
+// Starts the installed app; the new instance replaces this one.
+void relaunchApplication(void);
 NSString *diagnosticDirectory(void);
 void applyShortcutSection(void);
 // The ring view rebuilds its pointer with the current settings on next open.

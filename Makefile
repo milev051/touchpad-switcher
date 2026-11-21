@@ -63,6 +63,7 @@ dist: $(RING_SOURCES) $(RING_HEADERS)
 test: /tmp/touchpad-layout-preview
 	/tmp/touchpad-layout-preview --test-windows tests/fixtures
 	/tmp/touchpad-layout-preview --test-activation
+	/tmp/touchpad-layout-preview --test-mouse-learning
 
 clean:
 	rm -f touchpad_ring_test "$(RING_APP_EXECUTABLE)"

@@ -986,6 +986,62 @@ static int activateCardForCheck(NSString *text) {
     return outcome == RingActivationFailed ? 1 : 0;
 }
 
+static MouseInputState g_fakeMouseInput;
+static MouseInputState fakeMouseInput(void) { return g_fakeMouseInput; }
+
+// The settings window with faked permissions: a warning instead of an endless
+// "Press a mouse button…", the warning follows a permission granted while the
+// window is open, and recording stops after the timeout.
+static int verifyMouseLearning(void) {
+    g_mouseInputStateReader=fakeMouseInput;
+    g_mouseLearnTimeout=0.3;
+    g_settingsMenu=[SettingsMenu new];
+    raiseSettingsWindow();
+    NSButton *mouse=[g_settingsMenu valueForKey:@"mouseButton"];
+    NSTextField *warning=[g_settingsMenu valueForKey:@"mouseWarning"];
+    NSButton *fix=[g_settingsMenu valueForKey:@"mouseFixButton"];
+    void (^wait)(NSTimeInterval)=^(NSTimeInterval seconds) {
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+    };
+    assert(warning.hidden && fix.hidden);
+
+    g_fakeMouseInput=(MouseInputState){NO,NO,NO};
+    [mouse performClick:nil];
+    assert(!atomic_load(&g_mouseButtonLearning));
+    assert(![mouse.title hasPrefix:@"Press a mouse"]);
+    assert(!warning.hidden && [warning.stringValue containsString:@"Accessibility"]);
+    assert(!fix.hidden && [fix.title isEqualToString:@"Open Accessibility Settings"]);
+
+    g_fakeMouseInput=(MouseInputState){NO,YES,NO};
+    wait(1.3);
+    assert([fix.title isEqualToString:@"Open Input Monitoring Settings"]);
+    g_fakeMouseInput=(MouseInputState){NO,YES,YES};
+    wait(1.3);
+    assert([fix.title isEqualToString:@"Restart Touchpad Switcher"]);
+
+    g_fakeMouseInput=(MouseInputState){YES,YES,YES};
+    [mouse performClick:nil];
+    assert(warning.hidden && fix.hidden);
+    assert(atomic_load(&g_mouseButtonLearning) && [mouse.title hasPrefix:@"Press a mouse"]);
+    wait(0.6);
+    assert(!atomic_load(&g_mouseButtonLearning) && ![mouse.title hasPrefix:@"Press a mouse"]);
+    assert(!warning.hidden && fix.hidden && [warning.stringValue hasPrefix:@"No button press"]);
+
+    // A button learned in time: the old timeout must not cancel a new recording.
+    [mouse performClick:nil];
+    atomic_store(&g_mouseButtonLearning,false);
+    [NSNotificationCenter.defaultCenter postNotificationName:kMouseButtonLearnedNotification object:nil userInfo:@{@"button":@(-1)}];
+    [mouse performClick:nil];
+    wait(0.15);
+    assert(atomic_load(&g_mouseButtonLearning));
+    wait(0.4);
+    assert(!atomic_load(&g_mouseButtonLearning));
+    NSWindow *settings=[g_settingsMenu valueForKey:@"window"];
+    [settings performClose:nil];
+    printf("Mouse recording: warnings for Accessibility, Input Monitoring and restart, live recheck, %.1f s timeout.\n",g_mouseLearnTimeout);
+    return 0;
+}
+
 int main(int argc,const char *argv[]) {
     @autoreleasepool {
         NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
@@ -996,6 +1052,17 @@ int main(int argc,const char *argv[]) {
         // Snapshot tests run without a Dock icon or any system access.
         if (argument(@"--test-windows")) return testWindowSnapshots(argument(@"--test-windows"));
         if ([args containsObject:@"--test-activation"]) return testActivationOutcomes();
+        if ([args containsObject:@"--test-mouse-learning"]) {
+            assert(mouseLearnBlock((MouseInputState){YES,NO,NO})==MouseLearnReady);
+            assert(mouseLearnBlock((MouseInputState){YES,YES,YES})==MouseLearnReady);
+            assert(mouseLearnBlock((MouseInputState){NO,NO,NO})==MouseLearnNeedsAccessibility);
+            assert(mouseLearnBlock((MouseInputState){NO,NO,YES})==MouseLearnNeedsAccessibility);
+            assert(mouseLearnBlock((MouseInputState){NO,YES,NO})==MouseLearnNeedsInputMonitoring);
+            assert(mouseLearnBlock((MouseInputState){NO,YES,YES})==MouseLearnNeedsRestart);
+            printf("Mouse recording: 6 permission states map to the right warning.\n");
+            return 0;
+        }
+        if ([args containsObject:@"--verify-mouse-learning"]) return verifyMouseLearning();
         if (argument(@"--replay-windows") && [args containsObject:@"--write-expected"]) {
             // After an intended change of the scan or a hand-edited snapshot.
             return writeExpectedCards(argument(@"--replay-windows"));

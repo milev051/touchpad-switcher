@@ -213,7 +213,42 @@ BOOL threeFingerSystemGesturesOn(void) {
 @property(nonatomic, strong) NSButton *gestureTrackpadButton;
 @property(nonatomic, strong) NSButton *gestureDragButton;
 @property(nonatomic, strong) NSButton *mouseButton;
+@property(nonatomic, strong) NSTextField *mouseWarning;
+@property(nonatomic, strong) NSButton *mouseFixButton;
+@property(nonatomic) MouseLearnBlock mouseBlock;
+@property(nonatomic) NSUInteger mouseLearnRequest;
+@property(nonatomic, strong) NSTimer *mouseRecheckTimer;
 @end
+
+MouseLearnBlock mouseLearnBlock(MouseInputState state) {
+    // The filter is an active event tap: it needs Accessibility. With both
+    // permissions on and still no tap, macOS only applies them after a restart.
+    if (state.tapActive) return MouseLearnReady;
+    if (!state.accessibility) return MouseLearnNeedsAccessibility;
+    if (!state.inputMonitoring) return MouseLearnNeedsInputMonitoring;
+    return MouseLearnNeedsRestart;
+}
+
+NSString *mouseLearnBlockName(MouseLearnBlock block) {
+    switch (block) {
+        case MouseLearnReady: return @"ready";
+        case MouseLearnNeedsAccessibility: return @"accessibility";
+        case MouseLearnNeedsInputMonitoring: return @"input_monitoring";
+        case MouseLearnNeedsRestart: return @"restart";
+    }
+    return @"unknown";
+}
+
+static MouseInputState liveMouseInputState(void) {
+    BOOL accessibility = AXIsProcessTrusted();
+    // Try the tap again only once Accessibility is on, so the check never
+    // brings up the system prompt.
+    BOOL tap = mouseInputTapActive() || (accessibility && retryMouseInputTap());
+    return (MouseInputState){tap, accessibility, CGPreflightListenEventAccess()};
+}
+
+MouseInputState (*g_mouseInputStateReader)(void) = liveMouseInputState;
+NSTimeInterval g_mouseLearnTimeout = 10;
 
 @implementation SettingsMenu
 - (void)updateGestureConflictNotice {
@@ -374,7 +409,69 @@ BOOL threeFingerSystemGesturesOn(void) {
 
 - (void)mouseButtonLearned:(NSNotification *)notification {
     (void)notification;
+    self.mouseLearnRequest++;
     [self refreshMouseActivationLabel];
+}
+
+// One note under the mouse button: a missing permission (with the button that
+// fixes it) or a recording that timed out (no button).
+- (void)showMouseNote:(NSString *)text warning:(BOOL)warning fix:(NSString *)fixTitle {
+    BOOL wasHidden = self.mouseWarning.hidden, fixWasHidden = self.mouseFixButton.hidden;
+    self.mouseWarning.stringValue = text ?: @"";
+    self.mouseWarning.textColor = warning ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
+    self.mouseWarning.hidden = text == nil;
+    self.mouseFixButton.title = fixTitle ?: @"";
+    self.mouseFixButton.hidden = fixTitle == nil;
+    if (wasHidden != self.mouseWarning.hidden || fixWasHidden != self.mouseFixButton.hidden) [self fitWindow];
+}
+
+- (void)showMouseBlock:(MouseLearnBlock)block {
+    self.mouseBlock = block;
+    switch (block) {
+        case MouseLearnReady:
+            [self showMouseNote:nil warning:NO fix:nil];
+            break;
+        case MouseLearnNeedsAccessibility:
+            [self showMouseNote:@"Mouse buttons can't be read: Accessibility is off for Touchpad Switcher. Turn it on, then record again."
+                        warning:YES fix:@"Open Accessibility Settings"];
+            break;
+        case MouseLearnNeedsInputMonitoring:
+            [self showMouseNote:@"Mouse buttons can't be read: Input Monitoring is off for Touchpad Switcher. Turn it on, then record again."
+                        warning:YES fix:@"Open Input Monitoring Settings"];
+            break;
+        case MouseLearnNeedsRestart:
+            [self showMouseNote:@"Permissions are on, but macOS still blocks mouse input until Touchpad Switcher restarts."
+                        warning:YES fix:@"Restart Touchpad Switcher"];
+            break;
+    }
+    [self.mouseRecheckTimer invalidate];
+    self.mouseRecheckTimer = nil;
+    if (block == MouseLearnReady || block == MouseLearnNeedsRestart) return;
+    // While System Settings is open, notice the permission without a restart.
+    __weak SettingsMenu *weakSelf = self;
+    self.mouseRecheckTimer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+        SettingsMenu *menu = weakSelf;
+        if (!menu || !menu.window.isVisible) { [timer invalidate]; return; }
+        MouseLearnBlock now = mouseLearnBlock(g_mouseInputStateReader());
+        if (now == menu.mouseBlock) return;
+        logDiagnosticEvent(@"mouse_input_changed", @{@"reason": mouseLearnBlockName(now)});
+        [menu showMouseBlock:now];
+    }];
+}
+
+- (void)fixMouseInput:(id)sender {
+    (void)sender;
+    NSString *pane = nil;
+    if (self.mouseBlock == MouseLearnNeedsAccessibility) pane = @"Privacy_Accessibility";
+    else if (self.mouseBlock == MouseLearnNeedsInputMonitoring) pane = @"Privacy_ListenEvent";
+    else if (self.mouseBlock == MouseLearnNeedsRestart) {
+        logDiagnosticEvent(@"mouse_learn_restart", nil);
+        relaunchApplication();
+        return;
+    }
+    if (!pane) return;
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
+        [@"x-apple.systempreferences:com.apple.preference.security?" stringByAppendingString:pane]]];
 }
 
 // One compact column. Quit sits beside the mouse button.
@@ -444,6 +541,10 @@ static const CGFloat kSettingsColumnWidth = 248;
     self.mouseButton = [self smallButton:@"Record mouse button" target:self action:@selector(learnMouseButton:)];
     [self refreshMouseActivationLabel];
     NSButton *quit = [self smallButton:@"Quit" target:NSApp action:@selector(terminate:)];
+    self.mouseWarning = [self noteWithText:@""];
+    self.mouseWarning.hidden = YES;
+    self.mouseFixButton = [self smallButton:@"" target:self action:@selector(fixMouseInput:)];
+    self.mouseFixButton.hidden = YES;
     NSStackView *actions = [NSStackView stackViewWithViews:@[self.mouseButton, quit]];
     actions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     actions.alignment = NSLayoutAttributeCenterY;
@@ -458,7 +559,7 @@ static const CGFloat kSettingsColumnWidth = 248;
     NSStackView *stack = [self settingsColumn:@[self.gestureWarning, self.gestureSetupButton,
                                                 titles, grouping, ring, thumbnails,
                                                 fourFingerShortcuts, startAtLogin,
-                                                actions]];
+                                                actions, self.mouseWarning, self.mouseFixButton]];
     // The same gap between every row.
     stack.spacing = 10;
     CGFloat columnsWidth = kSettingsColumnWidth;
@@ -545,6 +646,8 @@ static const CGFloat kSettingsColumnWidth = 248;
 
 - (void)windowWillClose:(NSNotification *)notification {
     (void)notification;
+    [self.mouseRecheckTimer invalidate];
+    self.mouseRecheckTimer = nil;
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 }
 
@@ -586,8 +689,31 @@ static const CGFloat kSettingsColumnWidth = 248;
 
 - (void)learnMouseButton:(NSButton *)button {
     (void)button;
+    // Without the input filter nothing ever arrives, and the button used to
+    // wait forever on "Press a mouse button…".
+    MouseInputState state = g_mouseInputStateReader();
+    MouseLearnBlock block = mouseLearnBlock(state);
+    [self showMouseBlock:block];
+    if (block != MouseLearnReady) {
+        atomic_store(&g_mouseButtonLearning, false);
+        [self refreshMouseActivationLabel];
+        logDiagnosticEvent(@"mouse_learn_unavailable", @{@"reason": mouseLearnBlockName(block),
+            @"tap": @(state.tapActive), @"accessibility": @(state.accessibility),
+            @"inputMonitoring": @(state.inputMonitoring)});
+        return;
+    }
     atomic_store(&g_mouseButtonLearning, true);
     [self refreshMouseActivationLabel];
+    NSUInteger request = ++self.mouseLearnRequest;
+    NSTimeInterval seconds = g_mouseLearnTimeout;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.mouseLearnRequest != request || !atomic_exchange(&g_mouseButtonLearning, false)) return;
+        logDiagnosticEvent(@"mouse_learn_timeout", @{@"seconds": @(seconds), @"tap": @(mouseInputTapActive())});
+        [self refreshMouseActivationLabel];
+        [self showMouseNote:[NSString stringWithFormat:@"No button press arrived in %.0f s. If Logi Options+ or Karabiner remaps "
+                             "that button, let it send a key and record the key.", seconds]
+                    warning:NO fix:nil];
+    });
 }
 
 - (void)shortcutTriggerChanged:(NSButton *)button {

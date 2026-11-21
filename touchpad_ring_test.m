@@ -2117,6 +2117,28 @@ static BOOL startScrollEventTap(void) {
     return atomic_load(&g_scrollTapActive);
 }
 
+BOOL mouseInputTapActive(void) {
+    return atomic_load(&g_scrollTapActive);
+}
+
+// A permission granted while the app runs: start the input filter without a
+// restart. Without Accessibility CGEventTapCreate fails at once.
+BOOL retryMouseInputTap(void) {
+    if (atomic_load(&g_scrollTapActive)) return YES;
+    if (g_scrollEventTap) {
+        CGEventTapEnable(g_scrollEventTap, true);
+        atomic_store(&g_scrollTapActive, CGEventTapIsEnabled(g_scrollEventTap));
+        return atomic_load(&g_scrollTapActive);
+    }
+    BOOL started = startScrollEventTap();
+    if (started) diagnosticEvent(@"input_filter", @{@"enabled": @YES, @"retry": @YES});
+    return started;
+}
+
+void logDiagnosticEvent(NSString *event, NSDictionary *details) {
+    diagnosticEvent(event, details);
+}
+
 static NSPoint appKitPointFromQuartz(CGPoint quartzPoint, NSScreen **screenOut) {
     for (NSScreen *screen in NSScreen.screens) {
         NSNumber *displayNumber = screen.deviceDescription[@"NSScreenNumber"];
@@ -5489,6 +5511,10 @@ static void relaunchUpdatedApplicationWhenIdle(void) {
         configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error) {
             if (!app) NSLog(@"[update] Could not start the installed version: %@",error.localizedDescription);
         }];
+}
+
+void relaunchApplication(void) {
+    relaunchUpdatedApplicationWhenIdle();
 }
 
 int main(int argc, const char *argv[]) {
