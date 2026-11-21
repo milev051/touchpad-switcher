@@ -1,7 +1,7 @@
 # Stanje
 _2026-11-21, podčet 87cfb10c (snimanje dugmeta miša)_
 - Record mouse button bez event tapa više ne čeka zauvek: upozorenje + dugme za Accessibility / Input Monitoring / Restart, provera dozvole svake sekunde (tap bez restarta), prekid posle 10 s. Uzrok prijave za mb4: instanca od 11:19 nije imala dozvole ni tap (`input_filter enabled:false`).
-- Posle reinstalacije (19:09) obe dozvole i tap su aktivni. Sledeće: korisnik proba snimanje dugmeta 4 uživo.
+- Potvrđeno: presudna je Accessibility (19:07:50 uključena, tap aktivan); dugme snimljeno 19:08:34 (`MouseActivationButton = 4`, prikaz „button 5“), korisnik: „sad radi“. Važi i posle instalacije nove verzije.
 - Commit 1 na grani izgled-menija sadrži ranije necommitovan rad od 16. 11. (čišćenje, grid svetlo, automatsko ažuriranje); commit 2 je ova izmena. Nije pushovano.
 _2026-11-16 (WhatsApp poziv, dupli Chrome tab, aktivacija)_
 - Bez Accessibility aplikacija dovodi napred samo aplikaciju, ne određeni prozor (`other_window_front_needs_accessibility`). Chrome tabovi imaju prave naslove (ključ `name`).
