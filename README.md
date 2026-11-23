@@ -75,8 +75,11 @@ Ostala pravila geste:
 
 - **Odustajanje**: podizanje prstiju dok je pokazivač u centralnom krugu (X i
   poruka „Otpusti za izlazak”) ne bira ništa.
-- **Brzi tap**: tap sa tri prsta kraći od 0,5 s, bez pomeranja, vraća prethodni
-  prozor. Uzastopni tapovi prebacuju između poslednja dva prozora.
+- **Brzi tap**: pritisak kraći od 250 ms bez izbora kartice (tri prsta, snimljeno
+  dugme miša ili taster) prelazi na prethodnu aplikaciju, kao jedan Cmd+Tab.
+  Uzastopni tapovi prebacuju između poslednje dve aplikacije. Duži pritisak
+  ostavlja meni, a podizanje u centru je i dalje X. Prag: `kRingQuickTapMaxNanos`
+  u ring_quick_switch.m; dnevnik `quick_previous_app`.
 - **Četiri prsta** poništavaju trenutni izbor (osim kad su podešena za meni
   prečica). Vraćanje na tri prsta odmah otvara nov meni.
 - **Ponovni izbor bez podizanja ruke**: sa jednog ili dva prsta nazad na tri

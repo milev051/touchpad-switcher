@@ -1,4 +1,6 @@
 # Stanje
+_2026-11-23, podčet 8a99d82d (brz tap)_
+- Brz tap (< 250 ms, bez izbora) tri prsta / dugmeta miša / tastera prelazi na prethodnu aplikaciju kao Cmd+Tab; sporo = meni, X u centru. Prag `kRingQuickTapMaxNanos` (ring_quick_switch.m). Instalirano, pravi gest nije proban. Otvoreno: da li meni nakratko trepne pri tapu; da li je 250 ms dobar prag.
 _2026-11-21, podčet 87cfb10c (snimanje dugmeta miša)_
 - Record mouse button bez event tapa više ne čeka zauvek: upozorenje + dugme za Accessibility / Input Monitoring / Restart, provera dozvole svake sekunde (tap bez restarta), prekid posle 10 s. Uzrok prijave za mb4: instanca od 11:19 nije imala dozvole ni tap (`input_filter enabled:false`).
 - Potvrđeno: presudna je Accessibility (19:07:50 uključena, tap aktivan); dugme snimljeno 19:08:34 (`MouseActivationButton = 4`, prikaz „button 5“), korisnik: „sad radi“. Važi i posle instalacije nove verzije.

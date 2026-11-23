@@ -1052,6 +1052,19 @@ int main(int argc,const char *argv[]) {
         // Snapshot tests run without a Dock icon or any system access.
         if (argument(@"--test-windows")) return testWindowSnapshots(argument(@"--test-windows"));
         if ([args containsObject:@"--test-activation"]) return testActivationOutcomes();
+        if ([args containsObject:@"--test-quick-tap"]) {
+            const uint64_t ms=1000000ULL;
+            assert(ringIsQuickTap(120*ms,-1,NO,NO));
+            assert(ringIsQuickTap(249*ms,-1,NO,NO));
+            assert(!ringIsQuickTap(250*ms,-1,NO,NO));   // slow: menu, center = X
+            assert(!ringIsQuickTap(600*ms,-1,NO,NO));
+            assert(!ringIsQuickTap(120*ms,3,NO,NO));    // a card was picked
+            assert(!ringIsQuickTap(120*ms,-1,YES,NO));  // four-finger shortcuts
+            assert(!ringIsQuickTap(120*ms,-1,NO,YES));  // page changed
+            assert(!ringIsQuickTap(0,-1,NO,NO));        // start unknown
+            printf("Quick tap: 8 cases, previous app below %.0f ms.\n",kRingQuickTapMaxNanos/1e6);
+            return 0;
+        }
         if ([args containsObject:@"--test-mouse-learning"]) {
             assert(mouseLearnBlock((MouseInputState){YES,NO,NO})==MouseLearnReady);
             assert(mouseLearnBlock((MouseInputState){YES,YES,YES})==MouseLearnReady);

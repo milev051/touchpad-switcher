@@ -18,6 +18,7 @@
 #import "ring_windows.h"
 #import "ring_accessibility_notice.h"
 #import "ring_activation_check.h"
+#import "ring_quick_switch.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <math.h>
 #include <float.h>
@@ -1644,6 +1645,21 @@ static _Atomic(bool) g_fourFingerShortcutHeld = false;
 static _Atomic(uint64_t) g_fourFingerReleaseCandidateNanos = 0;
 static NSArray<RingEntry *> *g_standardRingEntries;
 static BOOL g_shortcutSectionMode=NO;
+// Start of the press that opened the menu, for the quick tap to the previous app.
+static _Atomic(uint64_t) g_gestureStartNanos=0;
+static const NSInteger kQuickPreviousApp=-2;
+
+static uint64_t nowUptimeNanos(void) {
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+// A short press with no card picked switches to the previous app instead.
+static NSInteger selectionWithQuickTap(NSInteger selection) {
+    uint64_t start=atomic_load(&g_gestureStartNanos);
+    uint64_t press=start ? nowUptimeNanos()-start : 0;
+    return ringIsQuickTap(press,selection,atomic_load(&g_fourFingerShortcutHeld),NO)
+        ? kQuickPreviousApp : selection;
+}
 _Atomic(unsigned) g_shortcutMask=kShortcutAllMask;
 _Atomic(unsigned) g_persistentShortcutMask=0;
 static NSArray<RingEntry *> *entriesWithPersistentShortcuts(NSArray<RingEntry *> *entries);
@@ -1785,6 +1801,7 @@ static void beginMouseGesture(CGEventRef event, int button) {
     atomic_store(&g_gridReady, false);
     g_cursorAtGestureStart = CGEventGetLocation(event);
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
+    atomic_store(&g_gestureStartNanos, nowUptimeNanos());
     diagnosticEvent(@"gesture_start",@{@"source":@"mouse",@"button":@(button)});
     NSLog(@"[mouse] button %d gesture started", button + 1);
     dispatch_async(dispatch_get_main_queue(), ^{ showRing(generation); });
@@ -1804,6 +1821,7 @@ static void beginKeyboardGesture(CGEventRef event) {
     atomic_store(&g_gridReady, false);
     g_cursorAtGestureStart = CGEventGetLocation(event);
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
+    atomic_store(&g_gestureStartNanos, nowUptimeNanos());
     diagnosticEvent(@"gesture_start",@{@"source":@"keyboard"});
     NSLog(@"[mouse] key gesture started");
     dispatch_async(dispatch_get_main_queue(), ^{ showRing(generation); });
@@ -1999,7 +2017,7 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
             atomic_store(&g_keyboardGestureActive, false);
             atomic_store(&g_gestureEnding, true);
             uint64_t generation = atomic_load(&g_gestureGeneration);
-            NSInteger selection = g_selectedIndex;
+            NSInteger selection = selectionWithQuickTap(g_selectedIndex);
             dispatch_async(dispatch_get_main_queue(), ^{ finishGesture(generation, selection); });
         }
         return NULL;
@@ -2015,7 +2033,7 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
             updateMouseGesture(event);
         } else if (type == kCGEventOtherMouseUp &&
                    eventButton == atomic_load(&g_mouseGestureButton)) {
-            finishMouseDrivenGesture(g_selectedIndex);
+            finishMouseDrivenGesture(selectionWithQuickTap(g_selectedIndex));
         }
         return NULL;
     }
@@ -3190,13 +3208,19 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
         return;
     }
     diagnosticEvent(@"finish_requested",@{@"selection":@(selection)});
+    BOOL quickPrevious=selection==kQuickPreviousApp;
+    if (quickPrevious) {
+        selection=-1;
+        // Shortcut menu or another page means the menu was being used.
+        if (g_shortcutSectionMode || g_ringPage>0) quickPrevious=NO;
+    }
     // Block background Chrome tab cycling before the overlay goes away.
     // Prefetch that started on an inactive tab must not undo the user's pick.
     holdChromePrefetch(2.5);
 
     // Main-queue work can arrive out of order around a short touch sequence.
     // Present this generation synchronously before any finish can hide it.
-    if (atomic_load(&g_ringShownGeneration) != generation) {
+    if (!quickPrevious && atomic_load(&g_ringShownGeneration) != generation) {
         showRing(generation);
         if (atomic_load(&g_ringShownGeneration) == generation) {
             // Let AppKit/compositor present at least one frame before closing
@@ -3245,6 +3269,16 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
     g_currentRingEntry = nil;
     // Changes that happened while the ring was open were not applied.
     scanWindowsNow();
+    if (quickPrevious) {
+        NSRunningApplication *previous=RingPreviousApplication();
+        diagnosticEvent(@"quick_previous_app",@{@"app":previous.bundleIdentifier ?: previous.localizedName ?: @""});
+        if (!previous) return;
+        dismissAppsView();
+        yieldSettingsFocus();
+        if (previous.hidden) [previous unhide];
+        activateApplication(previous);
+        return;
+    }
     if (!picked) return;
     RingEntry *entry=picked;
     // A pick from the ring closes the macOS apps view, unless the pick is that view.
@@ -5009,6 +5043,7 @@ static void beginTouchGesture(MTDeviceRef device, double x, double y) {
         CFRelease(cursorEvent);
     }
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
+    atomic_store(&g_gestureStartNanos, nowUptimeNanos());
     diagnosticEvent(@"gesture_start",@{@"source":@"trackpad"});
     NSLog(@"[touch] three-finger gesture started");
     dispatch_async(dispatch_get_main_queue(), ^{ showRing(generation); });
@@ -5147,7 +5182,7 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
             if (activeCount<3 && !atomic_load(&g_mouseGestureActive) &&
                 !atomic_load(&g_keyboardGestureActive)) {
                 uint64_t generation=atomic_load(&g_gestureGeneration);
-                NSInteger selection=selectionForLift();
+                NSInteger selection=selectionWithQuickTap(selectionForLift());
                 diagnosticEvent(@"touch_release",@{@"selection":@(selection)});
                 atomic_store(&g_gestureEnding,true);
                 dispatch_async(dispatch_get_main_queue(), ^{ finishGesture(generation,selection); });
@@ -5688,6 +5723,7 @@ int main(int argc, const char *argv[]) {
                                   (uint64_t)(2 * NSEC_PER_SEC));
         dispatch_source_set_event_handler(g_scanTimer, ^{ scanWindowsNow(); });
         startWindowChangeWatch();
+        RingRecentAppsStart();
         // Window events replace frequent polling; the timers above are fallbacks.
         RingWindowEventsStart(^(RingWindowChange changes) {
             if (atomic_load(&g_gestureActive)) return;

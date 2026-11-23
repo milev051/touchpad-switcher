@@ -14,3 +14,10 @@
 **Dokaz:** 19:07:22 accessibility:false, inputMonitoring:true, input_filter enabled:false; 19:07:50 accessibility:true, enabled:true; 19:08:34 MouseActivationButton = 4; posle instalacije u 19:12 vrednost ista, tap aktivan.
 **Status:** zadržano
 
+
+## 2026-11-23 09:59 · brz tap na prethodnu aplikaciju
+**Citat korisnika:** „ubaci u touchpadswitcher da kada se samo tapne da se ukljuci meni neka pozove prethodnu app, isto kao alt tab, tj ako je brzo ako je sporo onda isto x“
+**Razlog:** brz prelazak na prethodnu aplikaciju bez otvaranja menija.
+**Urađeno:** pritisak kraći od 250 ms bez izbora kartice (tri prsta, dugme miša, taster) aktivira prethodnu aplikaciju; duži ostaje meni sa X u centru. Nov modul ring_quick_switch.m, događaj `quick_previous_app`.
+**Dokaz:** `make test` (10 + 13 + 8 + 6 provera), `--verify` prolazi, aplikacija instalirana i pokrenuta (pid 71436). Pravi gest nije proban; snimak nije napravljen (nema vidljive izmene interfejsa).
+**Status:** otvoreno
