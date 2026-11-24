@@ -28,3 +28,11 @@
 **Urađeno:** crtanje menija odloženo do 250 ms držanja ili pomeranja od 1,2% širine trackpada; pomeranje i izbor pre crtanja se čuvaju; četiri prsta i Logi swipe crtaju odmah; događaj `menu_reveal` sa razlogom.
 **Dokaz:** `make test` (10 + 13 + 15 + 6 provera), `--verify` prolazi, instalirano i pokrenuto (pid 29140). Pravi gest nije proban; snimak nije napravljen (promena je u vremenu prikaza, ne u izgledu).
 **Status:** otvoreno
+
+## 2026-11-24 17:37 · switcher tokom prevlačenja fajla
+**Citat korisnika:** „touchpad switcher aplikaciju namesti da mogu da koristim dok dragujem fajlove“
+**Razlog:** prebacivanje u ciljnu aplikaciju usred draga, kao Cmd+Tab.
+**Urađeno:** prst koji drži klik na trackpadu ne broji se kao prst gesta (ring_drag.m); puštanje dugmeta započetog pre menija prolazi do aplikacije; mišji gest pomera pokazivač i uz držano levo dugme.
+**Dokaz:** `make test` (10 + 13 + 15 + 6 + 7 provera), `--verify` prolazi, instalirano i pokrenuto (pid 99194). Pravi drag nije proban; snimak nije napravljen (nema vidljive izmene interfejsa).
+**Status:** otvoreno
+

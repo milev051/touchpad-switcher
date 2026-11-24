@@ -1,4 +1,6 @@
 # Stanje
+_2026-11-24, podčet ecb5cdcb (switcher tokom draga)_
+- Gest radi dok se vuče fajl: prst koji drži klik na trackpadu se ne broji (`ring_drag.m`), mišji gest pomera pokazivač i uz držano levo dugme, puštanje dugmeta započetog pre menija prolazi do aplikacije. Instalirano, `make test` i `--verify` prolaze; pravi drag nije proban. Otvoreno: radi li sa tap-to-drag / drag lock i da li Finder prihvata drop posle prelaska.
 _2026-11-23, podčet 8a99d82d (brz tap)_
 - Brz tap (< 250 ms, bez izbora) tri prsta / dugmeta miša / tastera prelazi na prethodnu aplikaciju kao Cmd+Tab; sporo = meni, X u centru. Prag `kRingQuickTapMaxNanos` (ring_quick_switch.m). Instalirano, pravi gest nije proban. Otvoreno: da li je 250 ms dobar prag.
 _2026-11-24_: meni se crta tek posle 250 ms ili pomeranja od 1,2% širine trackpada (`kRingRevealTravel`); brz tap ga ne prikazuje. Četiri prsta i Logi swipe odmah. Dnevnik `menu_reveal`. Instalirano, gest nije proban. Otvoreno: da li 1,2% kreće meni prelako ili preteško.

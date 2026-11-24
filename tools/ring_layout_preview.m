@@ -1081,6 +1081,35 @@ int main(int argc,const char *argv[]) {
                    kRingQuickTapMaxNanos/1e6,kRingRevealTravel*100);
             return 0;
         }
+        if ([args containsObject:@"--test-drag-touches"]) {
+            RingDragTouchState st={0,NO};
+            BOOL c[8];
+            int32_t one[]={2}, four[]={2,5,6,7}, three[]={5,6,7}, fourNew[]={2,5,6,9};
+            // No drag: every finger counts.
+            RingDragTouchFrame(&st,NO,NO,four,4,c);
+            assert(c[0]&&c[1]&&c[2]&&c[3]);
+            // Click held with one finger, then three more: only the three count.
+            RingDragTouchFrame(&st,YES,NO,one,1,c);
+            assert(!c[0]);
+            RingDragTouchFrame(&st,YES,NO,four,4,c);
+            assert(!c[0]&&c[1]&&c[2]&&c[3]);
+            // Gesture fingers move on; the click finger stays out.
+            RingDragTouchFrame(&st,YES,YES,fourNew,4,c);
+            assert(!c[0]&&c[1]&&c[2]&&c[3]);
+            // Click finger lifted (drag lock): it is forgotten.
+            RingDragTouchFrame(&st,YES,YES,three,3,c);
+            assert(st.heldPaths==0);
+            // Released: nothing held.
+            RingDragTouchFrame(&st,NO,NO,one,1,c);
+            assert(c[0] && st.heldPaths==0);
+            // A click made inside the open menu is not a drag.
+            RingDragTouchFrame(&st,YES,YES,three,3,c);
+            assert(c[0]&&c[1]&&c[2]);
+            RingDragTouchFrame(&st,YES,NO,four,4,c);
+            assert(c[0]&&c[1]&&c[2]&&c[3]);
+            printf("Drag: 7 cases; the finger holding the click is not a gesture finger.\n");
+            return 0;
+        }
         if ([args containsObject:@"--test-mouse-learning"]) {
             assert(mouseLearnBlock((MouseInputState){YES,NO,NO})==MouseLearnReady);
             assert(mouseLearnBlock((MouseInputState){YES,YES,YES})==MouseLearnReady);

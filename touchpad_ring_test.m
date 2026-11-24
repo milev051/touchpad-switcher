@@ -19,6 +19,7 @@
 #import "ring_accessibility_notice.h"
 #import "ring_activation_check.h"
 #import "ring_quick_switch.h"
+#import "ring_drag.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <math.h>
 #include <float.h>
@@ -1456,6 +1457,10 @@ static _Atomic(int) g_learnedKeyAwaitingUp = -1;
 // duration, so it always works this way.
 static _Atomic(bool) g_logiSwipeGestureActive = false;
 static _Atomic(bool) g_swallowLeftMouseUp = false;
+// A left click swallowed while the menu was open; only its release is
+// swallowed too. A release of a press made before the menu (a file drag)
+// reaches the app, so the drag is never left hanging.
+static _Atomic(bool) g_ringSwallowedLeftDown = false;
 // The swipe's direction is only known at its end, so its start is held back
 // and posted again when the swipe turns out not to be the activation.
 static CGEventRef g_heldSwipeBegin = NULL;
@@ -1859,7 +1864,8 @@ static void beginMouseGesture(CGEventRef event, int button) {
     atomic_store(&g_gridReady, false);
     g_cursorAtGestureStart = CGEventGetLocation(event);
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
-    diagnosticEvent(@"gesture_start",@{@"source":@"mouse",@"button":@(button)});
+    diagnosticEvent(@"gesture_start",@{@"source":@"mouse",@"button":@(button),
+        @"leftButton":@(CGEventSourceButtonState(kCGEventSourceStateHIDSystemState,kCGMouseButtonLeft))});
     NSLog(@"[mouse] button %d gesture started", button + 1);
     startGestureMenu(generation);
 }
@@ -1878,7 +1884,8 @@ static void beginKeyboardGesture(CGEventRef event) {
     atomic_store(&g_gridReady, false);
     g_cursorAtGestureStart = CGEventGetLocation(event);
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
-    diagnosticEvent(@"gesture_start",@{@"source":@"keyboard"});
+    diagnosticEvent(@"gesture_start",@{@"source":@"keyboard",
+        @"leftButton":@(CGEventSourceButtonState(kCGEventSourceStateHIDSystemState,kCGMouseButtonLeft))});
     NSLog(@"[mouse] key gesture started");
     startGestureMenu(generation);
 }
@@ -2031,6 +2038,15 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
             return NULL;
         }
     }
+    BOOL ringBusy = atomic_load(&g_gestureActive) || atomic_load(&g_ringOverlayVisible) ||
+        atomic_load(&g_mouseGestureActive) || atomic_load(&g_keyboardGestureActive);
+    // Every left click while the menu is busy is swallowed further down.
+    if (ringBusy && type == kCGEventLeftMouseDown) atomic_store(&g_ringSwallowedLeftDown, true);
+    if (type == kCGEventLeftMouseUp && atomic_exchange(&g_ringSwallowedLeftDown, false)) return NULL;
+    if (type == kCGEventLeftMouseUp && ringBusy) {
+        diagnosticEvent(@"drag_release_during_menu", nil);
+        return event;
+    }
     // While recording, the next mouse button or key press (for example the
     // shortcut Logi Options+ sends for a side button) becomes the activation.
     // Escape clears the recorded button.
@@ -2091,7 +2107,10 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
         return NULL;
     }
     if (atomic_load(&g_mouseGestureActive) && !atomic_load(&g_logiSwipeGestureActive)) {
-        if (type == kCGEventMouseMoved || type == kCGEventOtherMouseDragged) {
+        // With the left button held for a file drag, motion arrives as
+        // LeftMouseDragged even while the menu button is down.
+        if (type == kCGEventMouseMoved || type == kCGEventOtherMouseDragged ||
+            type == kCGEventLeftMouseDragged || type == kCGEventRightMouseDragged) {
             updateMouseGesture(event);
         } else if (type == kCGEventOtherMouseUp &&
                    eventButton == atomic_load(&g_mouseGestureButton)) {
@@ -5113,7 +5132,8 @@ static void beginTouchGesture(MTDeviceRef device, double x, double y) {
         CFRelease(cursorEvent);
     }
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
-    diagnosticEvent(@"gesture_start",@{@"source":@"trackpad"});
+    diagnosticEvent(@"gesture_start",@{@"source":@"trackpad",
+        @"leftButton":@(CGEventSourceButtonState(kCGEventSourceStateHIDSystemState,kCGMouseButtonLeft))});
     NSLog(@"[touch] three-finger gesture started");
     startGestureMenu(generation);
 }
@@ -5138,15 +5158,32 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
     @autoreleasepool {
         static BOOL suppressUntilFourFingerLift = NO;
         static BOOL threeFingersLastFrame = NO;
-        int activeCount = 0;
+        static RingDragTouchState dragState = {0, NO};
+        int activeCount = 0, onPad = 0;
         double sumX = 0.0, sumY = 0.0;
-        for (int i = 0; i < numTouches; i++) {
+        int32_t paths[32];
+        BOOL counted[32];
+        MTTouch *active[32];
+        for (int i = 0; i < numTouches && onPad < 32; i++) {
             MTTouch *touch = &touches[i];
             if (touch->state == MTTouchStateTouching || touch->state == MTTouchStateMakeTouch) {
-                activeCount++;
-                sumX += touch->normalizedVector.position.x;
-                sumY += touch->normalizedVector.position.y;
+                active[onPad] = touch;
+                paths[onPad++] = touch->pathIndex;
             }
+        }
+        // The finger holding the click for a file drag is not a gesture finger.
+        BOOL leftButtonDown = CGEventSourceButtonState(kCGEventSourceStateHIDSystemState,
+                                                       kCGMouseButtonLeft);
+        uint32_t heldBefore = dragState.heldPaths;
+        RingDragTouchFrame(&dragState, leftButtonDown, atomic_load(&g_gestureActive),
+                           paths, onPad, counted);
+        if (dragState.heldPaths != heldBefore)
+            diagnosticEvent(@"drag_click_fingers",@{@"held":@(__builtin_popcount(dragState.heldPaths))});
+        for (int i = 0; i < onPad; i++) {
+            if (!counted[i]) continue;
+            activeCount++;
+            sumX += active[i]->normalizedVector.position.x;
+            sumY += active[i]->normalizedVector.position.y;
         }
         int previousCount=atomic_exchange(&g_activeTouchCount,activeCount);
         if (previousCount!=activeCount) diagnosticEvent(@"touch_count",@{@"previous":@(previousCount),@"current":@(activeCount)});

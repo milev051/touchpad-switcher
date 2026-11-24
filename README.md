@@ -80,6 +80,13 @@ Ostala pravila geste:
   Uzastopni tapovi prebacuju između poslednje dve aplikacije. Duži pritisak
   ostavlja meni, a podizanje u centru je i dalje X. Prag: `kRingQuickTapMaxNanos`
   u ring_quick_switch.m; dnevnik `quick_previous_app`.
+- **Tokom prevlačenja fajla**: dok se fajl vuče (levo dugme ili klik na trackpadu
+  držan), gest radi kao Cmd+Tab: brzi tap ili izbor kartice prebacuje aplikaciju,
+  a drag ostaje živ, pa se fajl pušta u novu aplikaciju. Na trackpadu prst koji
+  drži klik ne broji se kao prst gesta (inače bi 1 + 3 prsta poništilo meni);
+  modul `ring_drag.m`. Puštanje dugmeta pritisnutog pre menija uvek stiže do
+  aplikacije. Dnevnik: `gesture_start` sa `leftButton`, `drag_click_fingers`,
+  `drag_release_during_menu`.
 - **Meni se crta tek kad nije tap**: posle 250 ms držanja ili čim se prsti ili
   kursor pomere za 1,2% širine trackpada (`kRingRevealTravel`, kod miša oko 12
   tačaka), šta pre dođe. Pomeranje pre crtanja se ne gubi. Četiri prsta i Logi
