@@ -2,9 +2,18 @@
 
 const uint64_t kRingQuickTapMaxNanos = 250000000ULL;   // 250 ms
 
-BOOL ringIsQuickTap(uint64_t pressNanos, NSInteger selection, BOOL shortcutsShown, BOOL pageChanged) {
-    return pressNanos > 0 && pressNanos < kRingQuickTapMaxNanos &&
+const double kRingRevealTravel = 0.012;
+
+BOOL ringIsQuickTap(uint64_t pressNanos, double travel, NSInteger selection,
+                    BOOL shortcutsShown, BOOL pageChanged) {
+    return pressNanos > 0 && pressNanos < kRingQuickTapMaxNanos && travel < kRingRevealTravel &&
            selection == -1 && !shortcutsShown && !pageChanged;
+}
+
+BOOL ringShouldRevealMenu(uint64_t pressNanos, double travel, NSInteger selection,
+                          BOOL shortcutsShown) {
+    return pressNanos >= kRingQuickTapMaxNanos || travel >= kRingRevealTravel ||
+           selection >= 0 || shortcutsShown;
 }
 
 // Most recent first. Only touched on the main queue.

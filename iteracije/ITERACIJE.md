@@ -21,3 +21,10 @@
 **Urađeno:** pritisak kraći od 250 ms bez izbora kartice (tri prsta, dugme miša, taster) aktivira prethodnu aplikaciju; duži ostaje meni sa X u centru. Nov modul ring_quick_switch.m, događaj `quick_previous_app`.
 **Dokaz:** `make test` (10 + 13 + 8 + 6 provera), `--verify` prolazi, aplikacija instalirana i pokrenuta (pid 71436). Pravi gest nije proban; snimak nije napravljen (nema vidljive izmene interfejsa).
 **Status:** otvoreno
+
+## 2026-11-24 13:31 · meni tek posle 250 ms ili pomeranja
+**Citat korisnika:** „namesti da ako ne pomeram u nekom smeru da se ne prikazuje meni jer ako je tap nema potrebe da se prikaze tek ako drzim duze od 0.25s onda neka se prikaze ili ako povucem ka nekoj strani“
+**Razlog:** pri brzom tapu nema potrebe da se meni prikaže.
+**Urađeno:** crtanje menija odloženo do 250 ms držanja ili pomeranja od 1,2% širine trackpada; pomeranje i izbor pre crtanja se čuvaju; četiri prsta i Logi swipe crtaju odmah; događaj `menu_reveal` sa razlogom.
+**Dokaz:** `make test` (10 + 13 + 15 + 6 provera), `--verify` prolazi, instalirano i pokrenuto (pid 29140). Pravi gest nije proban; snimak nije napravljen (promena je u vremenu prikaza, ne u izgledu).
+**Status:** otvoreno

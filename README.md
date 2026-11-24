@@ -80,6 +80,11 @@ Ostala pravila geste:
   Uzastopni tapovi prebacuju između poslednje dve aplikacije. Duži pritisak
   ostavlja meni, a podizanje u centru je i dalje X. Prag: `kRingQuickTapMaxNanos`
   u ring_quick_switch.m; dnevnik `quick_previous_app`.
+- **Meni se crta tek kad nije tap**: posle 250 ms držanja ili čim se prsti ili
+  kursor pomere za 1,2% širine trackpada (`kRingRevealTravel`, kod miša oko 12
+  tačaka), šta pre dođe. Pomeranje pre crtanja se ne gubi. Četiri prsta i Logi
+  swipe prikazuju meni odmah. Dnevnik: `menu_reveal` sa razlogom hold, motion,
+  selection, shortcuts ili toggle.
 - **Četiri prsta** poništavaju trenutni izbor (osim kad su podešena za meni
   prečica). Vraćanje na tri prsta odmah otvara nov meni.
 - **Ponovni izbor bez podizanja ruke**: sa jednog ili dva prsta nazad na tri

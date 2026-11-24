@@ -1054,15 +1054,31 @@ int main(int argc,const char *argv[]) {
         if ([args containsObject:@"--test-activation"]) return testActivationOutcomes();
         if ([args containsObject:@"--test-quick-tap"]) {
             const uint64_t ms=1000000ULL;
-            assert(ringIsQuickTap(120*ms,-1,NO,NO));
-            assert(ringIsQuickTap(249*ms,-1,NO,NO));
-            assert(!ringIsQuickTap(250*ms,-1,NO,NO));   // slow: menu, center = X
-            assert(!ringIsQuickTap(600*ms,-1,NO,NO));
-            assert(!ringIsQuickTap(120*ms,3,NO,NO));    // a card was picked
-            assert(!ringIsQuickTap(120*ms,-1,YES,NO));  // four-finger shortcuts
-            assert(!ringIsQuickTap(120*ms,-1,NO,YES));  // page changed
-            assert(!ringIsQuickTap(0,-1,NO,NO));        // start unknown
-            printf("Quick tap: 8 cases, previous app below %.0f ms.\n",kRingQuickTapMaxNanos/1e6);
+            const double still=0.004, moved=kRingRevealTravel;
+            // Quick tap: short, still, nothing picked.
+            assert(ringIsQuickTap(120*ms,0,-1,NO,NO));
+            assert(ringIsQuickTap(249*ms,still,-1,NO,NO));
+            assert(!ringIsQuickTap(250*ms,0,-1,NO,NO));      // slow: menu, center = X
+            assert(!ringIsQuickTap(600*ms,0,-1,NO,NO));
+            assert(!ringIsQuickTap(120*ms,moved,-1,NO,NO));  // dragged, came back to center
+            assert(!ringIsQuickTap(120*ms,0,3,NO,NO));       // a card was picked
+            assert(!ringIsQuickTap(120*ms,0,-1,YES,NO));     // four-finger shortcuts
+            assert(!ringIsQuickTap(120*ms,0,-1,NO,YES));     // page changed
+            assert(!ringIsQuickTap(0,0,-1,NO,NO));           // start unknown
+            // Menu drawing: hidden while it can still be a tap.
+            assert(!ringShouldRevealMenu(0,0,-1,NO));
+            assert(!ringShouldRevealMenu(200*ms,still,-1,NO));
+            assert(ringShouldRevealMenu(250*ms,0,-1,NO));    // held long enough
+            assert(ringShouldRevealMenu(40*ms,moved,-1,NO)); // dragged toward a side
+            assert(ringShouldRevealMenu(40*ms,still,2,NO));  // pick made before drawing
+            assert(ringShouldRevealMenu(40*ms,0,-1,YES));    // four fingers
+            // Every press is either a quick tap or shows the menu.
+            int both=0;
+            for (uint64_t t=1*ms;t<=400*ms;t+=7*ms) for (double d=0;d<0.03;d+=0.001)
+                if (ringIsQuickTap(t,d,-1,NO,NO)==ringShouldRevealMenu(t,d,-1,NO)) both++;
+            assert(both==0);
+            printf("Quick tap: 15 cases; menu drawn after %.0f ms or %.1f%% of trackpad width of motion.\n",
+                   kRingQuickTapMaxNanos/1e6,kRingRevealTravel*100);
             return 0;
         }
         if ([args containsObject:@"--test-mouse-learning"]) {

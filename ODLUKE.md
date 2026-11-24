@@ -146,3 +146,8 @@
 - Odluka: brz tap okidača menija (< 250 ms, bez izbora kartice) prelazi na prethodnu aplikaciju kao Cmd+Tab; duži pritisak ostaje meni i X u centru. Zamenjuje uklanjanje brzog tapa od 2026-11-04 (tada prethodni prozor, 0,5 s).
 - Razlog: korisnik: „ubaci u touchpadswitcher da kada se samo tapne da se ukljuci meni neka pozove prethodnu app, isto kao alt tab, tj ako je brzo ako je sporo onda isto x“.
 - Izvor: Agent Desk čet d4e67fdf, podčet 8a99d82d, 2026-11-23.
+
+## 2026-11-24, meni tek kad pritisak nije tap
+- Odluka: meni se crta posle 250 ms držanja ili pomeranja od 1,2% širine trackpada (`kRingRevealTravel`), šta pre dođe; brz tap bez pomeranja ne prikazuje meni. Četiri prsta i Logi swipe prikazuju meni odmah. Dopunjuje odluku o brzom tapu od 2026-11-23.
+- Razlog: korisnik: „namesti da ako ne pomeram u nekom smeru da se ne prikazuje meni jer ako je tap nema potrebe da se prikaze tek ako drzim duze od 0.25s onda neka se prikaze ili ako povucem ka nekoj strani“.
+- Izvor: Agent Desk čet d4e67fdf, podčet 8a99d82d, 2026-11-24T12:28Z.

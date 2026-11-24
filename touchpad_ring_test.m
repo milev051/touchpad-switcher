@@ -1653,12 +1653,70 @@ static uint64_t nowUptimeNanos(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
+// Raw motion since the press, in trackpad widths (mouse: 1000 points).
+// Written by the touch callback or the event tap, one source per gesture.
+static double g_gestureTravelX=0, g_gestureTravelY=0;
+static _Atomic(uint64_t) g_revealRequestedGeneration=0;
+
+static uint64_t gesturePressNanos(void) {
+    uint64_t start=atomic_load(&g_gestureStartNanos);
+    return start ? nowUptimeNanos()-start : 0;
+}
+
+static double gestureTravel(void) {
+    return hypot(g_gestureTravelX,g_gestureTravelY);
+}
+
 // A short press with no card picked switches to the previous app instead.
 static NSInteger selectionWithQuickTap(NSInteger selection) {
-    uint64_t start=atomic_load(&g_gestureStartNanos);
-    uint64_t press=start ? nowUptimeNanos()-start : 0;
-    return ringIsQuickTap(press,selection,atomic_load(&g_fourFingerShortcutHeld),NO)
+    return ringIsQuickTap(gesturePressNanos(),gestureTravel(),selection,
+                          atomic_load(&g_fourFingerShortcutHeld),NO)
         ? kQuickPreviousApp : selection;
+}
+
+static void showRing(uint64_t generation);
+static void diagnosticEvent(NSString *event, NSDictionary *details);
+
+// Draws the menu of this gesture once, from any thread.
+static void revealRing(uint64_t generation, NSString *reason) {
+    if (atomic_exchange(&g_revealRequestedGeneration,generation)==generation) return;
+    uint64_t press=gesturePressNanos();
+    double travel=gestureTravel();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (generation!=atomic_load(&g_gestureGeneration) || !atomic_load(&g_gestureActive) ||
+            atomic_load(&g_gestureEnding)) return;
+        diagnosticEvent(@"menu_reveal",@{@"reason":reason,@"pressMs":@(press/1000000),@"travel":@(travel)});
+        showRing(generation);
+    });
+}
+
+static void revealRingIfNeeded(NSInteger selection) {
+    uint64_t generation=atomic_load(&g_gestureGeneration);
+    if (atomic_load(&g_revealRequestedGeneration)==generation) return;
+    if (ringShouldRevealMenu(gesturePressNanos(),gestureTravel(),selection,
+                             atomic_load(&g_fourFingerShortcutHeld)))
+        revealRing(generation,selection>=0 ? @"selection" : @"motion");
+}
+
+static void noteGestureMotion(double dx, double dy) {
+    g_gestureTravelX+=dx;
+    g_gestureTravelY+=dy;
+}
+
+// The windows are already collected and their pictures refresh right away;
+// only drawing waits until the press is not a quick tap.
+static void startGestureMenu(uint64_t generation) {
+    g_gestureTravelX=g_gestureTravelY=0;
+    atomic_store(&g_gestureStartNanos, nowUptimeNanos());
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (generation==atomic_load(&g_gestureGeneration) && atomic_load(&g_gestureActive))
+            refreshThumbnailsNow(0, 0.15);
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)kRingQuickTapMaxNanos),
+                   dispatch_get_main_queue(), ^{
+        if (generation==atomic_load(&g_gestureGeneration) && atomic_load(&g_gestureActive) &&
+            !atomic_load(&g_gestureEnding)) revealRing(generation,@"hold");
+    });
 }
 _Atomic(unsigned) g_shortcutMask=kShortcutAllMask;
 _Atomic(unsigned) g_persistentShortcutMask=0;
@@ -1801,10 +1859,9 @@ static void beginMouseGesture(CGEventRef event, int button) {
     atomic_store(&g_gridReady, false);
     g_cursorAtGestureStart = CGEventGetLocation(event);
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
-    atomic_store(&g_gestureStartNanos, nowUptimeNanos());
     diagnosticEvent(@"gesture_start",@{@"source":@"mouse",@"button":@(button)});
     NSLog(@"[mouse] button %d gesture started", button + 1);
-    dispatch_async(dispatch_get_main_queue(), ^{ showRing(generation); });
+    startGestureMenu(generation);
 }
 
 static void beginKeyboardGesture(CGEventRef event) {
@@ -1821,10 +1878,9 @@ static void beginKeyboardGesture(CGEventRef event) {
     atomic_store(&g_gridReady, false);
     g_cursorAtGestureStart = CGEventGetLocation(event);
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
-    atomic_store(&g_gestureStartNanos, nowUptimeNanos());
     diagnosticEvent(@"gesture_start",@{@"source":@"keyboard"});
     NSLog(@"[mouse] key gesture started");
-    dispatch_async(dispatch_get_main_queue(), ^{ showRing(generation); });
+    startGestureMenu(generation);
 }
 
 // Logi Options+ posts its Back/Forward button actions as a swipe from its own
@@ -1864,8 +1920,10 @@ static void updateMouseGesture(CGEventRef event) {
     double dx = CGEventGetIntegerValueField(event, kCGMouseEventDeltaX) / 1000.0;
     double dy = -CGEventGetIntegerValueField(event, kCGMouseEventDeltaY) / 1000.0;
     moveRingPointer(dx, dy, atomic_load(&g_windowEntryCount));
+    noteGestureMotion(dx, dy);
     NSInteger selection = pointerSelection(atomic_load(&g_windowEntryCount), g_selectedIndex);
     if (selection != g_selectedIndex) g_selectedIndex = selection;
+    revealRingIfNeeded(selection);
     scheduleSelectionUpdate(atomic_load(&g_gestureGeneration), g_selectedIndex,
                             selectionPointer());
     // An event tap can consume the movement while still letting the Window
@@ -1946,7 +2004,11 @@ static CGEventRef filterScrollDuringRing(CGEventTapProxy proxy, CGEventType type
             finishMouseDrivenGesture(g_selectedIndex);
         } else if (!atomic_load(&g_gestureActive)) {
             beginMouseGesture(event, configuredButton);
-            if (atomic_load(&g_mouseGestureActive)) atomic_store(&g_logiSwipeGestureActive, true);
+            if (atomic_load(&g_mouseGestureActive)) {
+                atomic_store(&g_logiSwipeGestureActive, true);
+                // A swipe toggles the menu; there is no hold to wait for.
+                revealRing(atomic_load(&g_gestureGeneration), @"toggle");
+            }
         }
         return NULL;
     }
@@ -2565,8 +2627,15 @@ static void showRing(uint64_t generation) {
         RingEntry *front = frontWindowEntry(g_windowEntries);
         NSUInteger index = front ? [g_windowEntries indexOfObjectIdenticalTo:front] : NSNotFound;
         snapGridCursor(index == NSNotFound ? 0 : (NSInteger)index, (NSInteger)g_windowEntries.count);
+        // Motion made before the menu was drawn moves on from that card.
+        double movedX = g_pointerX, movedY = g_pointerY;
+        g_pointerX = g_pointerY = 0;
+        moveRingPointer(movedX, movedY, atomic_load(&g_windowEntryCount));
     }
+    // The pick made before drawing stays, now over the cards on screen.
+    g_selectedIndex = pointerSelection(atomic_load(&g_windowEntryCount), -1);
     [g_ringView resetSelectionVisuals];
+    g_ringView.selectedIndex = g_selectedIndex;
     [g_ringView movePointerTo:selectionPointer()];
     [g_panel setFrame:screen.frame display:NO];
     // The same window-server blur stays active before and after the screenshot
@@ -3220,7 +3289,8 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
 
     // Main-queue work can arrive out of order around a short touch sequence.
     // Present this generation synchronously before any finish can hide it.
-    if (!quickPrevious && atomic_load(&g_ringShownGeneration) != generation) {
+    // Nothing to pick (quick tap, X, Esc): a menu that was never drawn stays hidden.
+    if (selection >= 0 && atomic_load(&g_ringShownGeneration) != generation) {
         showRing(generation);
         if (atomic_load(&g_ringShownGeneration) == generation) {
             // Let AppKit/compositor present at least one frame before closing
@@ -5043,10 +5113,9 @@ static void beginTouchGesture(MTDeviceRef device, double x, double y) {
         CFRelease(cursorEvent);
     }
     uint64_t generation = atomic_fetch_add(&g_gestureGeneration, 1) + 1;
-    atomic_store(&g_gestureStartNanos, nowUptimeNanos());
     diagnosticEvent(@"gesture_start",@{@"source":@"trackpad"});
     NSLog(@"[touch] three-finger gesture started");
-    dispatch_async(dispatch_get_main_queue(), ^{ showRing(generation); });
+    startGestureMenu(generation);
 }
 
 // Ako se prsti vrate brzo, prvo dovrši prethodni izbor na glavnom redu.
@@ -5114,6 +5183,7 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
                 atomic_store(&g_fourFingerShortcutHeld,true);
                 diagnosticEvent(@"four_finger_start",@{@"previous":@(previousCount)});
                 uint64_t generation=atomic_load(&g_gestureGeneration);
+                revealRing(generation,@"shortcuts");
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (generation==atomic_load(&g_gestureGeneration) && atomic_load(&g_gestureActive))
                         applyShortcutSection();
@@ -5145,6 +5215,7 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
             if (!atomic_exchange(&g_fourFingerShortcutHeld, true)) {
                 diagnosticEvent(@"four_finger_shortcuts",nil);
                 uint64_t generation=atomic_load(&g_gestureGeneration);
+                revealRing(generation,@"shortcuts");
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (generation==atomic_load(&g_gestureGeneration) && atomic_load(&g_gestureActive))
                         applyShortcutSection();
@@ -5195,6 +5266,7 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
                 if (previousCount>=3 && !touchCountChanged) {
                     moveRingPointer(x - g_previousX, (y - g_previousY) * g_trackpadAspect,
                                     atomic_load(&g_windowEntryCount));
+                    noteGestureMotion(x - g_previousX, (y - g_previousY) * g_trackpadAspect);
                 }
                 // After a finger is lifted and put back, its new spot is not motion.
                 g_previousX = x;
@@ -5205,6 +5277,7 @@ static int ringTouchCallback(MTDeviceRef device, MTTouch *touches, int numTouche
                     diagnosticEvent(@"selection",@{@"index":@(selection),@"x":@(g_pointerX),@"y":@(g_pointerY)});
                     fprintf(stderr, "[touch] selected entry %ld\n", (long)selection);
                 }
+                revealRingIfNeeded(selection);
                 scheduleSelectionUpdate(atomic_load(&g_gestureGeneration), g_selectedIndex,
                                         selectionPointer());
             }
