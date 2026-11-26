@@ -151,3 +151,9 @@
 - Odluka: meni se crta posle 250 ms držanja ili pomeranja od 1,2% širine trackpada (`kRingRevealTravel`), šta pre dođe; brz tap bez pomeranja ne prikazuje meni. Četiri prsta i Logi swipe prikazuju meni odmah. Dopunjuje odluku o brzom tapu od 2026-11-23.
 - Razlog: korisnik: „namesti da ako ne pomeram u nekom smeru da se ne prikazuje meni jer ako je tap nema potrebe da se prikaze tek ako drzim duze od 0.25s onda neka se prikaze ili ako povucem ka nekoj strani“.
 - Izvor: Agent Desk čet d4e67fdf, podčet 8a99d82d, 2026-11-24T12:28Z.
+
+## 2026-11-26, meni odmah pri prevlačenju
+- Odluka: dopuna odluke od 2026-11-24 (ona i dalje važi za 250 ms držanja). Prag pomeranja je 0,6% širine trackpada umesto 1,2% (mišem 6 tačaka umesto 12). Čekanje do 0,45 s pre prvog crtanja zbog zatvorenog Chrome taba (odluka od 2026-10-23) važi samo kad je uništen element u Chrome-u.
+- Razlog: korisnik: „ako nije tap vec prevlacenje odmah prikazi“. Dnevnik: mirni pritisak se pomerio 0,5% za 250 ms, pa je 0,6% najmanji prag iznad šuma; 76 gestova 26. 11. čekalo je ~0,5 s na Chrome proveru izazvanu drugim aplikacijama.
+- Izvor: Agent Desk čet 1b4121d9, podčet db7cd754, 2026-11-26T17:26Z.
+

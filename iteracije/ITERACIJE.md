@@ -36,3 +36,10 @@
 **Dokaz:** `make test` (10 + 13 + 15 + 6 + 7 provera), `--verify` prolazi, instalirano i pokrenuto (pid 99194). Pravi drag nije proban; snimak nije napravljen (nema vidljive izmene interfejsa).
 **Status:** otvoreno
 
+
+## 2026-11-26 18:35 · meni odmah pri prevlačenju
+**Citat korisnika:** „ako nije tap vec prevlacenje odmah prikazi“
+**Razlog:** pri prevlačenju meni kasni; tap i dalje ne sme da ga prikaže.
+**Urađeno:** prag pomeranja `kRingRevealTravel` 1,2% → 0,6% širine trackpada (mišem 6 tačaka). Čekanje do 0,45 s pred prvim crtanjem (provera zatvorenog Chrome taba) sada kreće samo kad je uništen element u Chrome-u, ne u bilo kojoj aplikaciji. Dnevnik: `finish_requested` nosi `pressMs` i `travel`, nov događaj `menu_wait_chrome`.
+**Dokaz:** events.jsonl: jedini mirni pritisak (generacija 72, X) imao je 0,5% pomeraja posle 250 ms; prevlačenja su do 1,2% stizala za medijan ~60 ms. 26. 11. je 76 od ~320 gestova čekalo ~480-550 ms između odluke i crtanja menija. `make test` (quick tap 20 slučajeva), `--verify` prolazi, instalirano i pokrenuto (pid 37448, tap aktivan). Pravi gest nije proban; snimak nije napravljen (menja se vreme prikaza, ne izgled).
+**Status:** otvoreno

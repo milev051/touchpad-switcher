@@ -2,7 +2,8 @@
 
 const uint64_t kRingQuickTapMaxNanos = 250000000ULL;   // 250 ms
 
-const double kRingRevealTravel = 0.012;
+// Above the drift of a still press (0.5% in 250 ms, events.jsonl 2026-11-26).
+const double kRingRevealTravel = 0.006;
 
 BOOL ringIsQuickTap(uint64_t pressNanos, double travel, NSInteger selection,
                     BOOL shortcutsShown, BOOL pageChanged) {

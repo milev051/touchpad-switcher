@@ -2602,6 +2602,7 @@ static void showRing(uint64_t generation) {
         for (RingEntry *entry in g_windowEntries) if (entry.chromeTabID.length) { hasChromeTabs = YES; break; }
         if (hasChromeTabs) {
             g_ringWaitGeneration = generation;
+            diagnosticEvent(@"menu_wait_chrome", nil);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 if (g_ringWaitGeneration == generation && atomic_load(&g_gestureGeneration) == generation &&
@@ -3295,7 +3296,8 @@ static void finishGesture(uint64_t generation, NSInteger selection) {
         diagnosticEvent(@"finish_skipped",@{@"requestedGeneration":@(generation),@"reason":@"new_gesture"});
         return;
     }
-    diagnosticEvent(@"finish_requested",@{@"selection":@(selection)});
+    diagnosticEvent(@"finish_requested",@{@"selection":@(selection),@"pressMs":@(gesturePressNanos()/1000000),
+                                           @"travel":@(gestureTravel())});
     BOOL quickPrevious=selection==kQuickPreviousApp;
     if (quickPrevious) {
         selection=-1;
@@ -5837,7 +5839,9 @@ int main(int argc, const char *argv[]) {
         // Window events replace frequent polling; the timers above are fallbacks.
         RingWindowEventsStart(^(RingWindowChange changes) {
             if (atomic_load(&g_gestureActive)) return;
-            if (changes & RingWindowChangeClosed) startChromeTabConfirm(YES);
+            // Any app destroys elements all the time; waiting before the first
+            // frame is worth it only when the destroyed element was Chrome's.
+            if (changes & RingWindowChangeChromeClosed) startChromeTabConfirm(YES);
             else if (changes & RingWindowChangeStructure) startChromeTabConfirm(NO);
             if (changes & RingWindowChangeStructure) dropClosedWindowsFromCache();
             if (changes & (RingWindowChangeStructure | RingWindowChangeFrame)) checkWindowChangesSoon(0);

@@ -1077,7 +1077,15 @@ int main(int argc,const char *argv[]) {
             for (uint64_t t=1*ms;t<=400*ms;t+=7*ms) for (double d=0;d<0.03;d+=0.001)
                 if (ringIsQuickTap(t,d,-1,NO,NO)==ringShouldRevealMenu(t,d,-1,NO)) both++;
             assert(both==0);
-            printf("Quick tap: 15 cases; menu drawn after %.0f ms or %.1f%% of trackpad width of motion.\n",
+            // Threshold: just above the drift of a still press, far below the
+            // old 1.2% that made a drag wait for the menu.
+            assert(kRingRevealTravel<=0.006 && kRingRevealTravel>0.005);
+            assert(ringIsQuickTap(150*ms,0.005,-1,NO,NO));     // still-press drift: tap
+            assert(!ringShouldRevealMenu(150*ms,0.005,-1,NO));
+            assert(ringShouldRevealMenu(20*ms,0.006,-1,NO));   // drag starts: menu at once
+            assert(!ringIsQuickTap(20*ms,0.006,-1,NO,NO));
+            assert(ringShouldRevealMenu(20*ms,0.009,-1,NO));   // 0.9%: was hidden under 1.2%
+            printf("Quick tap: 20 cases; menu drawn after %.0f ms or %.1f%% of trackpad width of motion.\n",
                    kRingQuickTapMaxNanos/1e6,kRingRevealTravel*100);
             return 0;
         }

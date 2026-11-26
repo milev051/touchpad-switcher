@@ -6,8 +6,8 @@
 // Press shorter than this, with no card picked, is a quick tap.
 extern const uint64_t kRingQuickTapMaxNanos;
 // Motion that shows the menu before the press is long enough, in trackpad
-// widths (a mouse moves 1000 points per width): about a third of the way to
-// the cards of the ring and a third of a grid cell.
+// widths (a mouse moves 1000 points per width, so 6 points): the smallest
+// motion that is still not the drift of fingers resting on the trackpad.
 extern const double kRingRevealTravel;
 
 // Pure decisions, tested in `make test`. travel is the straight distance the

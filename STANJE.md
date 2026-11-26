@@ -1,4 +1,6 @@
 # Stanje
+_2026-11-26, podčet db7cd754 (meni odmah pri prevlačenju)_
+- Prag pomeranja za prikaz menija 1,2% → 0,6% (`kRingRevealTravel`, mišem 6 tačaka); tap ispod praga i dalje prethodna aplikacija. Uzrok većeg kašnjenja: čekanje 0,45 s na Chrome proveru kretalo je posle uništenog elementa u bilo kojoj aplikaciji (76 gestova 26. 11.), sada samo u Chrome-u. Instalirano; pravi gest nije proban. Otvoreno: da li tap ponekad otvori meni (videti `travel` u `finish_requested`).
 _2026-11-24, podčet ecb5cdcb (switcher tokom draga)_
 - Gest radi dok se vuče fajl: prst koji drži klik na trackpadu se ne broji (`ring_drag.m`), mišji gest pomera pokazivač i uz držano levo dugme, puštanje dugmeta započetog pre menija prolazi do aplikacije. Instalirano, `make test` i `--verify` prolaze; pravi drag nije proban. Otvoreno: radi li sa tap-to-drag / drag lock i da li Finder prihvata drop posle prelaska.
 _2026-11-23, podčet 8a99d82d (brz tap)_

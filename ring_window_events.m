@@ -7,6 +7,7 @@ static NSMutableDictionary<NSNumber *, id> *g_observers;
 static RingWindowChange g_pending;
 static BOOL g_flushScheduled;
 static id g_workspaceTokens[6];
+static NSMutableSet<NSNumber *> *g_chromePIDs;
 
 // Resizing sends many notifications a second; they are merged into one call.
 static const NSTimeInterval kCoalesceDelay = 0.12;
@@ -42,15 +43,20 @@ static void observerCallback(AXObserverRef observer, AXUIElementRef element, CFS
                                    kAXWindowResizedNotification, kAXWindowMovedNotification,
                                    kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification};
         for (size_t i = 0; i < sizeof(perWindow) / sizeof(perWindow[0]); i++)
-            AXObserverAddNotification(observer, element, perWindow[i], NULL);
+            AXObserverAddNotification(observer, element, perWindow[i], context);
     }
-    reportChange(changeForNotification(name));
+    RingWindowChange change = changeForNotification(name);
+    // Only a Chrome element can be a closed tab the menu must not draw.
+    if ((change & RingWindowChangeClosed) && [g_chromePIDs containsObject:@((pid_t)(intptr_t)context)])
+        change |= RingWindowChangeChromeClosed;
+    reportChange(change);
 }
 
 static void watchApplication(NSRunningApplication *app) {
     if (app.activationPolicy != NSApplicationActivationPolicyRegular || app.processIdentifier == getpid()) return;
     pid_t pid = app.processIdentifier;
     if (pid <= 0 || g_observers[@(pid)]) return;
+    if ([app.bundleIdentifier isEqualToString:@"com.google.Chrome"]) [g_chromePIDs addObject:@(pid)];
     AXObserverRef observer = NULL;
     if (AXObserverCreate(pid, observerCallback, &observer) != kAXErrorSuccess || !observer) return;
     AXUIElementRef appElement = AXUIElementCreateApplication(pid);
@@ -62,13 +68,13 @@ static void watchApplication(NSRunningApplication *app) {
                              kAXWindowDeminiaturizedNotification, kAXApplicationHiddenNotification,
                              kAXApplicationShownNotification};
     for (size_t i = 0; i < sizeof(appWide) / sizeof(appWide[0]); i++)
-        AXObserverAddNotification(observer, appElement, appWide[i], NULL);
+        AXObserverAddNotification(observer, appElement, appWide[i], (void *)(intptr_t)pid);
     // Some apps only report resizes on the window itself.
     CFArrayRef windows = NULL;
     if (AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute, (CFTypeRef *)&windows) == kAXErrorSuccess && windows) {
         for (CFIndex i = 0; i < CFArrayGetCount(windows); i++)
             observerCallback(observer, (AXUIElementRef)CFArrayGetValueAtIndex(windows, i),
-                             kAXWindowCreatedNotification, NULL);
+                             kAXWindowCreatedNotification, (void *)(intptr_t)pid);
         CFRelease(windows);
     }
     CFRelease(appElement);
@@ -82,12 +88,14 @@ static void forgetApplication(NSRunningApplication *app) {
     CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource((__bridge AXObserverRef)observer),
                           kCFRunLoopDefaultMode);
     [g_observers removeObjectForKey:@(app.processIdentifier)];
+    [g_chromePIDs removeObject:@(app.processIdentifier)];
 }
 
 void RingWindowEventsStart(void (^handler)(RingWindowChange changes)) {
     g_handler = [handler copy];
     if (g_observers) return;
     g_observers = [NSMutableDictionary dictionary];
+    g_chromePIDs = [NSMutableSet set];
     if (AXIsProcessTrusted()) {
         for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) watchApplication(app);
     }
