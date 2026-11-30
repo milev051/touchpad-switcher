@@ -1,0 +1,179 @@
+{
+ "expected": [
+  "Telegram\t4262\tTelegram @ Milev\t"
+ ],
+ "expectedWithoutAccessibility": [
+  "Telegram\t4262\tTelegram @ Milev\t"
+ ],
+ "settings": {
+  "finderTabsOneCard": false,
+  "oneCardPerApp": 0
+ },
+ "snapshot": {
+  "accessibility": 1,
+  "activeSpaces": [
+   4
+  ],
+  "apps": [
+   {
+    "bundleID": "ru.keepcoder.Telegram",
+    "hidden": false,
+    "name": "Telegram",
+    "pid": 74455
+   }
+  ],
+  "ax": {
+   "74455": [
+    {
+     "bounds": [
+      0,
+      0,
+      1440,
+      900
+     ],
+     "id": 4262,
+     "minimized": false,
+     "subrole": "AXStandardWindow",
+     "tabControls": [
+      {
+       "inTabGroup": true,
+       "role": "AXRadioButton",
+       "selected": true,
+       "subrole": "",
+       "title": "Contacts"
+      },
+      {
+       "inTabGroup": true,
+       "role": "AXRadioButton",
+       "selected": false,
+       "subrole": "",
+       "title": "Recent Calls"
+      },
+      {
+       "inTabGroup": true,
+       "role": "AXRadioButton",
+       "selected": false,
+       "subrole": "",
+       "title": "Chats"
+      },
+      {
+       "inTabGroup": true,
+       "role": "AXRadioButton",
+       "selected": false,
+       "subrole": "",
+       "title": "Settings"
+      }
+     ],
+     "title": "Telegram @ Milev"
+    }
+   ]
+  },
+  "canReadSpaces": true,
+  "chromeAXWindows": {},
+  "chromeTabs": {},
+  "finderPaths": {},
+  "spaces": {
+   "4262": 4
+  },
+  "windowInfos": [
+   {
+    "kCGWindowAlpha": 1,
+    "kCGWindowBounds": {
+     "Height": 30,
+     "Width": 1440,
+     "X": 0,
+     "Y": 0
+    },
+    "kCGWindowLayer": 0,
+    "kCGWindowMemoryUsage": 2432,
+    "kCGWindowNumber": 4266,
+    "kCGWindowOwnerName": "Telegram",
+    "kCGWindowOwnerPID": 74455,
+    "kCGWindowSharingState": 0,
+    "kCGWindowStoreType": 1
+   },
+   {
+    "kCGWindowAlpha": 1,
+    "kCGWindowBounds": {
+     "Height": 30,
+     "Width": 1440,
+     "X": 0,
+     "Y": 0
+    },
+    "kCGWindowLayer": 0,
+    "kCGWindowMemoryUsage": 2432,
+    "kCGWindowNumber": 4265,
+    "kCGWindowOwnerName": "Telegram",
+    "kCGWindowOwnerPID": 74455,
+    "kCGWindowSharingState": 0,
+    "kCGWindowStoreType": 1
+   },
+   {
+    "kCGWindowAlpha": 1,
+    "kCGWindowBounds": {
+     "Height": 30,
+     "Width": 1440,
+     "X": 0,
+     "Y": 0
+    },
+    "kCGWindowLayer": 0,
+    "kCGWindowMemoryUsage": 2432,
+    "kCGWindowNumber": 4264,
+    "kCGWindowOwnerName": "Telegram",
+    "kCGWindowOwnerPID": 74455,
+    "kCGWindowSharingState": 0,
+    "kCGWindowStoreType": 1
+   },
+   {
+    "kCGWindowAlpha": 1,
+    "kCGWindowBounds": {
+     "Height": 30,
+     "Width": 1440,
+     "X": 0,
+     "Y": 0
+    },
+    "kCGWindowLayer": 0,
+    "kCGWindowMemoryUsage": 2432,
+    "kCGWindowNumber": 4263,
+    "kCGWindowOwnerName": "Telegram",
+    "kCGWindowOwnerPID": 74455,
+    "kCGWindowSharingState": 0,
+    "kCGWindowStoreType": 1
+   },
+   {
+    "kCGWindowAlpha": 1,
+    "kCGWindowBounds": {
+     "Height": 900,
+     "Width": 1440,
+     "X": 0,
+     "Y": 0
+    },
+    "kCGWindowIsOnscreen": true,
+    "kCGWindowLayer": 0,
+    "kCGWindowMemoryUsage": 2432,
+    "kCGWindowName": "Telegram @ Milev",
+    "kCGWindowNumber": 4262,
+    "kCGWindowOwnerName": "Telegram",
+    "kCGWindowOwnerPID": 74455,
+    "kCGWindowSharingState": 0,
+    "kCGWindowStoreType": 1
+   },
+   {
+    "kCGWindowAlpha": 1,
+    "kCGWindowBounds": {
+     "Height": 64,
+     "Width": 64,
+     "X": 0,
+     "Y": 400
+    },
+    "kCGWindowLayer": 0,
+    "kCGWindowMemoryUsage": 2432,
+    "kCGWindowNumber": 4280,
+    "kCGWindowOwnerName": "Telegram",
+    "kCGWindowOwnerPID": 74455,
+    "kCGWindowSharingState": 0,
+    "kCGWindowStoreType": 1
+   }
+  ]
+ }
+}

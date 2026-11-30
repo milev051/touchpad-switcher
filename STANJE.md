@@ -1,4 +1,6 @@
 # Stanje
+_2026-11-30, podčet 8cb84b42 (Telegram kao više prozora)_
+- Uzrok: Telegramova donja traka (Chats/Contacts/Recent Calls/Settings) je AXRadioButton u AXTabGroup, pa je čitana kao tabovi. Sada je tab samo radio dugme sa podulogom AXTabButton (`isTabControl`, ring_window_source.m). Snimak telegram-one-window.json, `make test` 12/12. Instalirano i pokrenuto. Otvoreno: proveriti Safari tabove uživo (nema snimka).
 _2026-11-26, podčet db7cd754 (meni odmah pri prevlačenju)_
 - Prag pomeranja za prikaz menija 1,2% → 0,6% (`kRingRevealTravel`, mišem 6 tačaka); tap ispod praga i dalje prethodna aplikacija. Uzrok većeg kašnjenja: čekanje 0,45 s na Chrome proveru kretalo je posle uništenog elementa u bilo kojoj aplikaciji (76 gestova 26. 11.), sada samo u Chrome-u. Instalirano; pravi gest nije proban. Otvoreno: da li tap ponekad otvori meni (videti `travel` u `finish_requested`).
 _2026-11-24, podčet ecb5cdcb (switcher tokom draga)_

@@ -27,12 +27,13 @@ static BOOL axBoolOrNumber(AXUIElementRef element, CFStringRef attribute) {
     return result;
 }
 
-// Finder, Terminal and Safari tabs are radio buttons inside a tab group.
-// Radio buttons elsewhere are settings (Zoom's audio modes), and picking
-// one as a "tab" would press it.
+// Finder, Terminal and Safari tabs are radio buttons with the AXTabButton
+// subrole. A plain radio button is a setting or in-window navigation even
+// inside a tab group: Zoom's audio modes, Telegram's Chats / Contacts /
+// Calls / Settings bar. Listing those as tabs split one window into cards.
 static BOOL isTabControl(NSString *role, NSString *subrole, BOOL parentIsTabGroup) {
-    return [subrole isEqualToString:@"AXTabButton"] || [role isEqualToString:@"AXTabButton"] ||
-        ([role isEqualToString:@"AXRadioButton"] && parentIsTabGroup);
+    (void)parentIsTabGroup;
+    return [subrole isEqualToString:@"AXTabButton"] || [role isEqualToString:@"AXTabButton"];
 }
 
 // Tab buttons under a window: title, selected, element. With
