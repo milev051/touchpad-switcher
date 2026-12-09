@@ -144,12 +144,6 @@ static NSImage *appIcon(NSRunningApplication *app) {
 // A running process can retain CG helper surfaces after its last window
 // closes. A successful empty inventory must suppress those fallback cards.
 @property(nonatomic, strong) NSMutableSet<NSNumber *> *pidsWithoutOpenWindows;
-// Every window id AX reported, and the apps whose AX list covered all of
-// their windows (each one had an id). For those apps an off-screen CG
-// window on the visible desktop that AX does not know is ordered out
-// (Zoom keeps several) and cannot be raised, so it is not a card.
-@property(nonatomic, strong) NSMutableSet<NSNumber *> *axListedWindowIDs;
-@property(nonatomic, strong) NSMutableSet<NSNumber *> *pidsWithCompleteAXList;
 // Read once, only when a window needs it.
 @property(nonatomic, strong) NSSet<NSNumber *> *activeSpaces;
 @end
@@ -207,7 +201,13 @@ static NSSet<NSNumber *> *onScreenWindowIDs(NSArray<NSDictionary *> *windowInfos
 static RingWindowScan *startWindowScan(id<RingWindowSource> source) {
     RingWindowScan *scan = [RingWindowScan new];
     scan.source = source;
-    scan.appsByPID = source.switchableAppsByPID;
+    // Hidden apps (Cmd+H) stay out of the menu across AX, Chrome and CG paths.
+    NSMutableDictionary<NSNumber *, NSRunningApplication *> *visibleApps = [NSMutableDictionary dictionary];
+    [source.switchableAppsByPID enumerateKeysAndObjectsUsingBlock:^(NSNumber *pid, NSRunningApplication *app, BOOL *stop) {
+        (void)stop;
+        if (!app.hidden) visibleApps[pid] = app;
+    }];
+    scan.appsByPID = visibleApps;
     scan.finderPaths = finderPathsIfRunning(source, scan.appsByPID);
     scan.windowInfos = source.windowInfos;
     scan.cgTitlesByWindowID = cgTitlesByWindowID(scan.windowInfos);
@@ -216,9 +216,21 @@ static RingWindowScan *startWindowScan(id<RingWindowSource> source) {
     scan.entries = [NSMutableArray array];
     scan.handledTabWindowIDs = [NSMutableSet set];
     scan.pidsWithoutOpenWindows = [NSMutableSet set];
-    scan.axListedWindowIDs = [NSMutableSet set];
-    scan.pidsWithCompleteAXList = [NSMutableSet set];
     return scan;
+}
+
+static BOOL isOnAnotherSpace(RingWindowScan *scan, uint64_t candidateSpaceID) {
+    if (!candidateSpaceID || !scan.source.canReadSpaces) return NO;
+    if (!scan.activeSpaces) scan.activeSpaces = scan.source.activeSpaceIDs;
+    return scan.activeSpaces.count > 0 && ![scan.activeSpaces containsObject:@(candidateSpaceID)];
+}
+
+// An off-screen window on the visible desktop (or without a Space) is
+// minimized or ordered out (hidden). Windows on another desktop stay:
+// they are off-screen here, but live in an inactive Space.
+static BOOL isOffScreenOnCurrentSpace(RingWindowScan *scan, BOOL onScreen, uint64_t candidateSpaceID) {
+    if (onScreen || !scan.source.canReadSpaces) return NO;
+    return !isOnAnotherSpace(scan, candidateSpaceID);
 }
 
 #pragma mark - 2a. Chrome tabs (AppleScript)
@@ -262,24 +274,43 @@ static void addChromeTabEntries(RingWindowScan *scan, NSRunningApplication *app,
     // title/bounds match cannot append a duplicate card.
     markAppWindowsHandled(scan, app.processIdentifier);
     NSMutableDictionary<NSNumber *, NSNumber *> *chromeWindowIDs = [NSMutableDictionary dictionary];
+    NSMutableSet<NSNumber *> *skippedChromeWindowIndices = [NSMutableSet set];
     NSArray<NSDictionary *> *chromeAXWindows = [scan.source chromeAXWindowsForPID:app.processIdentifier];
     for (NSDictionary *tabInfo in chromeTabs) {
+        NSNumber *windowIndex = tabInfo[@"windowIndex"];
+        if ([tabInfo[@"minimized"] boolValue] || (windowIndex && [skippedChromeWindowIndices containsObject:windowIndex])) {
+            continue;
+        }
         CGRect bounds = NSRectToCGRect([tabInfo[@"bounds"] rectValue]);
         NSString *windowTitle = tabInfo[@"windowTitle"] ?: @"";
-        NSNumber *windowIndex = tabInfo[@"windowIndex"];
         NSNumber *mappedWindowID = chromeWindowIDs[windowIndex];
         CGWindowID windowID = mappedWindowID ? mappedWindowID.unsignedIntValue : kCGNullWindowID;
+        BOOL windowMinimized = NO;
         if (!mappedWindowID) {
             for (NSDictionary *axWindow in chromeAXWindows) {
                 if ([matchedWindowIDs containsObject:axWindow[@"id"]]) continue;
                 if (!windowTitlesMatch(axWindow[@"title"], windowTitle)) continue;
                 windowID = [axWindow[@"id"] unsignedIntValue];
+                windowMinimized = [axWindow[@"minimized"] boolValue];
                 break;
             }
             if (windowID == kCGNullWindowID) {
                 windowID = matchingCGWindowID(app.processIdentifier, bounds, windowTitle,
                                               scan.windowInfos, matchedWindowIDs);
             }
+            if (!windowMinimized && windowID != kCGNullWindowID) {
+                BOOL onScreen = [scan.onScreenWindowIDs containsObject:@(windowID)];
+                uint64_t spaceID = [scan.source spaceIDForWindow:windowID];
+                if (isOffScreenOnCurrentSpace(scan, onScreen, spaceID)) windowMinimized = YES;
+            }
+        }
+        if (windowMinimized) {
+            if (windowIndex) [skippedChromeWindowIndices addObject:windowIndex];
+            if (windowID != kCGNullWindowID) {
+                [matchedWindowIDs addObject:@(windowID)];
+                [scan.handledTabWindowIDs addObject:@(windowID)];
+            }
+            continue;
         }
         if (!mappedWindowID) chromeWindowIDs[windowIndex] = @(windowID);
         if (windowID != kCGNullWindowID && !mappedWindowID) {
@@ -441,11 +472,8 @@ static void addAXEntriesForApp(RingWindowScan *scan, NSRunningApplication *app,
     NSArray<id<RingAXWindow>> *axWindows = [scan.source axWindowsForPID:app.processIdentifier];
     if (!axWindows) return;
     BOOL hasUserWindow = NO;
-    BOOL everyAXWindowHasID = YES;
     for (id<RingAXWindow> axWindow in axWindows) {
         CGWindowID listedID = axWindow.windowID;
-        if (listedID != kCGNullWindowID) [scan.axListedWindowIDs addObject:@(listedID)];
-        else everyAXWindowHasID = NO;
         if (isPanelSubrole(axWindow.subrole)) {
             // Keep the CG fallback from adding the panel back.
             if (listedID != kCGNullWindowID) [scan.handledTabWindowIDs addObject:@(listedID)];
@@ -455,10 +483,22 @@ static void addAXEntriesForApp(RingWindowScan *scan, NSRunningApplication *app,
         // The desktop is a window to AX; it would take the id of a hidden
         // Finder window (an inactive tab) and become a card named "Finder".
         if (isFinder && isFinderDesktop(axWindow, listedID)) continue;
+        if (axWindow.minimized) {
+            // Keep the CG fallback from adding the minimized window back.
+            CGWindowID skippedID = listedID;
+            if (skippedID == kCGNullWindowID) {
+                CGRect bounds = CGRectZero;
+                if ([axWindow getBounds:&bounds]) {
+                    skippedID = matchingCGWindowID(app.processIdentifier, bounds, axWindow.title ?: @"",
+                                                   scan.windowInfos, matchedWindowIDs);
+                }
+            }
+            if (skippedID != kCGNullWindowID) [scan.handledTabWindowIDs addObject:@(skippedID)];
+            continue;
+        }
         addAXUserWindow(scan, app, axWindow, isFinder, matchedWindowIDs);
     }
     if (!hasUserWindow) [scan.pidsWithoutOpenWindows addObject:@(app.processIdentifier)];
-    if (everyAXWindowHasID) [scan.pidsWithCompleteAXList addObject:@(app.processIdentifier)];
 }
 
 static void addEntriesFromApps(RingWindowScan *scan) {
@@ -519,19 +559,6 @@ static BOOL isUntitledSurfaceInsideWindow(RingWindowScan *scan, NSNumber *pid, N
     return NO;
 }
 
-// An off-screen window on the visible desktop that AX does not know, of an
-// app whose AX list is complete, is ordered out (Zoom keeps several) and
-// cannot be raised. Windows on another desktop stay: AX does not list them.
-static BOOL isOrderedOutOnCurrentSpace(RingWindowScan *scan, NSRunningApplication *app, NSNumber *pid,
-                                       NSNumber *winNum, BOOL onScreen, uint64_t candidateSpaceID) {
-    if (onScreen || app.hidden || !scan.source.canReadSpaces || ![scan.pidsWithCompleteAXList containsObject:pid] ||
-        [scan.axListedWindowIDs containsObject:winNum]) {
-        return NO;
-    }
-    if (!scan.activeSpaces) scan.activeSpaces = scan.source.activeSpaceIDs;
-    return candidateSpaceID == 0 || [scan.activeSpaces containsObject:@(candidateSpaceID)];
-}
-
 // A second surface of an already listed window: no title and mostly inside
 // it, or the same title in practically the same frame. Affinity adds one when
 // a document opens; without this check it became a duplicate card. Callers
@@ -589,9 +616,12 @@ static void addCGFallbackEntries(RingWindowScan *scan) {
         if (layer.integerValue != 0 || !pid) continue;
         NSRunningApplication *app = scan.appsByPID[pid];
         if (!app) continue;
-        if ([scan.pidsWithoutOpenWindows containsObject:pid]) continue;
         NSNumber *winNum = info[(id)kCGWindowNumber];
         if (winNum && [scan.handledTabWindowIDs containsObject:winNum]) continue;
+        uint64_t candidateSpaceID = [scan.source spaceIDForWindow:winNum.unsignedIntValue];
+        // AX does not list windows on another Space; keep those even when AX
+        // saw no open windows on the active Space.
+        if ([scan.pidsWithoutOpenWindows containsObject:pid] && !isOnAnotherSpace(scan, candidateSpaceID)) continue;
 
         NSString *title = info[(id)kCGWindowName];
         NSDictionary *bounds = info[(id)kCGWindowBounds];
@@ -605,8 +635,7 @@ static void addCGFallbackEntries(RingWindowScan *scan) {
         if (!title.length && isUntitledSurfaceInsideWindow(scan, pid, winNum, windowBounds)) continue;
 
         BOOL onScreen = [info[(id)kCGWindowIsOnscreen] boolValue];
-        uint64_t candidateSpaceID = [scan.source spaceIDForWindow:[info[(id)kCGWindowNumber] unsignedIntValue]];
-        if (isOrderedOutOnCurrentSpace(scan, app, pid, winNum, onScreen, candidateSpaceID)) continue;
+        if (isOffScreenOnCurrentSpace(scan, onScreen, candidateSpaceID)) continue;
         if (isTwinOfListedWindow(scan, pid, windowBounds, title, onScreen, candidateSpaceID)) continue;
         [scan.entries addObject:cgWindowEntry(scan, app, info, title, windowBounds, candidateSpaceID)];
     }

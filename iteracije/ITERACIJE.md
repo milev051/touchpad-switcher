@@ -43,3 +43,10 @@
 **Urađeno:** prag pomeranja `kRingRevealTravel` 1,2% → 0,6% širine trackpada (mišem 6 tačaka). Čekanje do 0,45 s pred prvim crtanjem (provera zatvorenog Chrome taba) sada kreće samo kad je uništen element u Chrome-u, ne u bilo kojoj aplikaciji. Dnevnik: `finish_requested` nosi `pressMs` i `travel`, nov događaj `menu_wait_chrome`.
 **Dokaz:** events.jsonl: jedini mirni pritisak (generacija 72, X) imao je 0,5% pomeraja posle 250 ms; prevlačenja su do 1,2% stizala za medijan ~60 ms. 26. 11. je 76 od ~320 gestova čekalo ~480-550 ms između odluke i crtanja menija. `make test` (quick tap 20 slučajeva), `--verify` prolazi, instalirano i pokrenuto (pid 37448, tap aktivan). Pravi gest nije proban; snimak nije napravljen (menja se vreme prikaza, ne izgled).
 **Status:** otvoreno
+
+## 2026-12-09 10:27 · sakrivanje minimizovanih i skrivenih prozora u meniju
+**Citat korisnika:** „za projekat touchpad switcher namesti da se minimizovani prozori ili hidovani ne prikazuju u meniju“
+**Razlog:** nije naveden (korisnik ne želi minimizovane ni sakrivene prozore/aplikacije u spisku kartica menija).
+**Urađeno:** u `ring_windows.m` izbačene sakrivene aplikacije (`app.hidden`) iz skeniranja, preskočeni minimizovani AX prozori (`axWindow.minimized`), minimizovani Chrome prozori (iz AppleScripta, AX-a i CG off-screen provere na aktivnom Space-u) i CG fallback prozori koji nisu na ekranu na aktivnom Space-u (`isOffScreenOnCurrentSpace`), dok prozori na drugom Space-u ostaju (`isOnAnotherSpace`). U `ring_window_source.m` (`chromeAXWindowsForPID`) i `touchpad_ring_test.m` (`fetchChromeTabRows`, `liveChromeTabs`) dodato čitanje i filtriranje `minimized`. Dodat test `tests/fixtures/minimized-and-hidden.json` i ažurirana očekivanja u `finder-tabs-one-card.json` i `finder-terminal-tabs.json`.
+**Dokaz:** `make test` (14/14 snimaka prozora sa i bez Accessibility, 13 aktivacija, 20 brz tap, 6 miš, 7 drag) i `/tmp/touchpad-layout-preview --verify` prolaze; `make install-ring` uspeo i pokrenuta nova verzija (pid 90260). Snimak interfejsa nije napravljen (promena je u filtriranju spiska prozora, ne u vizuelnom izgledu kartica).
+**Status:** otvoreno

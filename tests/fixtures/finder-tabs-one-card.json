@@ -2,15 +2,13 @@
   "expected" : [
     "Finder\t15219\tDownloads\tDownloads",
     "Terminal\t15212\tmilev051 — -zsh — 198×56\t~ — -zsh",
-    "Terminal\t15212\tmilev051 — -zsh — 198×56\t~ — -zsh",
-    "TextEdit\t15197\tUntitled\t"
+    "Terminal\t15212\tmilev051 — -zsh — 198×56\t~ — -zsh"
   ],
   "expectedWithoutAccessibility" : [
     "Finder\t15219\tDownloads\t",
-    "Terminal\t15212\tmilev051 — -zsh — 198×56\t",
-    "TextEdit\t15197\tUntitled\t"
+    "Terminal\t15212\tmilev051 — -zsh — 198×56\t"
   ],
-  "note" : "finder-terminal-tabs.json with the Finder setting \"tabs as one card\".",
+  "note" : "finder-terminal-tabs.json with the Finder setting \"tabs as one card\". Minimized TextEdit 15197 is excluded.",
   "settings" : {
     "finderTabsOneCard" : true,
     "oneCardPerApp" : 0

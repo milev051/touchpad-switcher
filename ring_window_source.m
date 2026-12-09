@@ -248,10 +248,12 @@ static NSArray<NSDictionary *> *windowInfosWithAssumedTitles(NSArray<NSDictionar
         if (AXUIElementCopyAttributeValue(chromeElement, kAXWindowsAttribute, &axWindowsValue) == kAXErrorSuccess &&
             axWindowsValue && CFGetTypeID(axWindowsValue) == CFArrayGetTypeID()) {
             for (id axWindow in (__bridge NSArray *)axWindowsValue) {
-                CGWindowID axID = axWindowID((__bridge AXUIElementRef)axWindow);
-                NSString *axTitle = axStringAttribute((__bridge AXUIElementRef)axWindow, kAXTitleAttribute);
+                AXUIElementRef ref = (__bridge AXUIElementRef)axWindow;
+                CGWindowID axID = axWindowID(ref);
+                NSString *axTitle = axStringAttribute(ref, kAXTitleAttribute);
+                BOOL minimized = axBoolOrNumber(ref, kAXMinimizedAttribute);
                 if (axID != kCGNullWindowID && axTitle.length) {
-                    [chromeAXWindows addObject:@{@"id": @(axID), @"title": axTitle}];
+                    [chromeAXWindows addObject:@{@"id": @(axID), @"title": axTitle, @"minimized": @(minimized)}];
                 }
             }
         }

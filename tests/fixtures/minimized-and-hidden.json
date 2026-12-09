@@ -1,0 +1,198 @@
+{
+  "expected": [
+    "Google Chrome\t2004\tDocs - Google Chrome\tDocs",
+    "Preview\t2006\tOther Space.pdf\t",
+    "Safari\t2001\tStart Page\t"
+  ],
+  "expectedWithoutAccessibility": [
+    "Google Chrome\t2004\tDocs - Google Chrome\tDocs",
+    "Preview\t2006\tOther Space.pdf\t",
+    "Safari\t2001\tStart Page\t"
+  ],
+  "note": "Minimized windows (TextEdit 2002, Chrome 2005) and hidden apps (Notes 2003) are excluded, while visible windows on the active Space (Safari 2001, Chrome 2004) and on another Space (Preview 2006) stay.",
+  "settings": {
+    "finderTabsOneCard": true,
+    "oneCardPerApp": 0
+  },
+  "snapshot": {
+    "accessibility": 1,
+    "activeSpaces": [
+      3
+    ],
+    "apps": [
+      {
+        "bundleID": "com.apple.Safari",
+        "hidden": false,
+        "name": "Safari",
+        "pid": 1001
+      },
+      {
+        "bundleID": "com.apple.TextEdit",
+        "hidden": false,
+        "name": "TextEdit",
+        "pid": 1002
+      },
+      {
+        "bundleID": "com.apple.Notes",
+        "hidden": true,
+        "name": "Notes",
+        "pid": 1003
+      },
+      {
+        "bundleID": "com.google.Chrome",
+        "hidden": false,
+        "name": "Google Chrome",
+        "pid": 1004
+      },
+      {
+        "bundleID": "com.apple.Preview",
+        "hidden": false,
+        "name": "Preview",
+        "pid": 1005
+      }
+    ],
+    "ax": {
+      "1001": [
+        {
+          "bounds": [0, 31, 1200, 800],
+          "id": 2001,
+          "minimized": false,
+          "subrole": "AXStandardWindow",
+          "tabControls": [],
+          "title": "Start Page"
+        }
+      ],
+      "1002": [
+        {
+          "bounds": [100, 100, 600, 500],
+          "id": 2002,
+          "minimized": true,
+          "subrole": "AXStandardWindow",
+          "tabControls": [],
+          "title": "Minimized Note"
+        }
+      ],
+      "1003": [
+        {
+          "bounds": [120, 120, 700, 500],
+          "id": 2003,
+          "minimized": false,
+          "subrole": "AXStandardWindow",
+          "tabControls": [],
+          "title": "Hidden App Window"
+        }
+      ],
+      "1005": []
+    },
+    "canReadSpaces": true,
+    "chromeAXWindows": {
+      "1004": [
+        {
+          "id": 2004,
+          "minimized": false,
+          "title": "Docs - Google Chrome"
+        },
+        {
+          "id": 2005,
+          "minimized": true,
+          "title": "Minimized Tab - Google Chrome"
+        }
+      ]
+    },
+    "chromeTabs": {
+      "1004": [
+        {
+          "URL": "https://example.com/docs",
+          "activeIndex": 1,
+          "bounds": [40, 40, 1100, 760],
+          "minimized": false,
+          "tabID": "10",
+          "tabIndex": 1,
+          "title": "Docs",
+          "windowID": "100",
+          "windowIndex": 1,
+          "windowTitle": "Docs - Google Chrome"
+        },
+        {
+          "URL": "https://example.com/minimized",
+          "activeIndex": 1,
+          "bounds": [80, 80, 1100, 760],
+          "minimized": true,
+          "tabID": "11",
+          "tabIndex": 1,
+          "title": "Minimized Tab",
+          "windowID": "101",
+          "windowIndex": 2,
+          "windowTitle": "Minimized Tab - Google Chrome"
+        }
+      ]
+    },
+    "finderPaths": {},
+    "spaces": {
+      "2001": 3,
+      "2002": 3,
+      "2003": 3,
+      "2004": 3,
+      "2005": 3,
+      "2006": 5
+    },
+    "windowInfos": [
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {"Height": 800, "Width": 1200, "X": 0, "Y": 31},
+        "kCGWindowIsOnscreen": true,
+        "kCGWindowLayer": 0,
+        "kCGWindowName": "Start Page",
+        "kCGWindowNumber": 2001,
+        "kCGWindowOwnerName": "Safari",
+        "kCGWindowOwnerPID": 1001
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {"Height": 500, "Width": 600, "X": 100, "Y": 100},
+        "kCGWindowLayer": 0,
+        "kCGWindowName": "Minimized Note",
+        "kCGWindowNumber": 2002,
+        "kCGWindowOwnerName": "TextEdit",
+        "kCGWindowOwnerPID": 1002
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {"Height": 500, "Width": 700, "X": 120, "Y": 120},
+        "kCGWindowLayer": 0,
+        "kCGWindowName": "Hidden App Window",
+        "kCGWindowNumber": 2003,
+        "kCGWindowOwnerName": "Notes",
+        "kCGWindowOwnerPID": 1003
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {"Height": 760, "Width": 1100, "X": 40, "Y": 40},
+        "kCGWindowIsOnscreen": true,
+        "kCGWindowLayer": 0,
+        "kCGWindowName": "Docs - Google Chrome",
+        "kCGWindowNumber": 2004,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 1004
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {"Height": 760, "Width": 1100, "X": 80, "Y": 80},
+        "kCGWindowLayer": 0,
+        "kCGWindowName": "Minimized Tab - Google Chrome",
+        "kCGWindowNumber": 2005,
+        "kCGWindowOwnerName": "Google Chrome",
+        "kCGWindowOwnerPID": 1004
+      },
+      {
+        "kCGWindowAlpha": 1,
+        "kCGWindowBounds": {"Height": 700, "Width": 900, "X": 60, "Y": 60},
+        "kCGWindowLayer": 0,
+        "kCGWindowName": "Other Space.pdf",
+        "kCGWindowNumber": 2006,
+        "kCGWindowOwnerName": "Preview",
+        "kCGWindowOwnerPID": 1005
+      }
+    ]
+  }
+}

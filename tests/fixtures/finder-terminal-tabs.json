@@ -3,14 +3,13 @@
     "Finder\t15219\tDownloads\tDocuments",
     "Finder\t15219\tDownloads\tDownloads",
     "Terminal\t15212\tmilev051 — -zsh — 198×56\t~ — -zsh",
-    "Terminal\t15212\tmilev051 — -zsh — 198×56\t~ — -zsh",
-    "TextEdit\t15197\tUntitled\t"
+    "Terminal\t15212\tmilev051 — -zsh — 198×56\t~ — -zsh"
   ],
   "expectedWithoutAccessibility" : [
     "Finder\t15219\tDownloads\t",
-    "Terminal\t15212\tmilev051 — -zsh — 198×56\t",
-    "TextEdit\t15197\tUntitled\t"
+    "Terminal\t15212\tmilev051 — -zsh — 198×56\t"
   ],
+  "note" : "Minimized TextEdit 15197 is excluded both with and without Accessibility.",
   "settings" : {
     "finderTabsOneCard" : false,
     "oneCardPerApp" : 0

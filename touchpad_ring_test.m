@@ -3720,7 +3720,10 @@ static NSSet<NSString *> *liveChromeTabs(NSArray<RingEntry *> *entries) {
     for (NSNumber *pid in pids) {
         NSArray *rows=fetchChromeTabRows(pid.intValue);
         if (!rows) return nil;
-        for (NSDictionary *row in rows) [tabs addObject:[NSString stringWithFormat:@"%@:%@",row[@"windowID"],row[@"tabID"]]];
+        for (NSDictionary *row in rows) {
+            if ([row[@"minimized"] boolValue]) continue;
+            [tabs addObject:[NSString stringWithFormat:@"%@:%@",row[@"windowID"],row[@"tabID"]]];
+        }
     }
     return tabs;
 }
@@ -3915,6 +3918,7 @@ NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid) {
             if ([boundsValue isKindOfClass:NSValue.class]) bounds=[boundsValue rectValue];
             NSUInteger activeIndex=[[window valueForKey:@"activeTabIndex"] unsignedIntegerValue];
             NSString *windowTitle=[window valueForKey:@"name"] ?: @"";
+            BOOL minimized=[[window valueForKey:@"minimized"] boolValue];
             NSArray *records=[[window valueForKey:@"tabs"] valueForKey:@"properties"];
             NSUInteger index=0;
             for (NSDictionary *record in records) {
@@ -3923,6 +3927,7 @@ NSArray<NSDictionary *> *fetchChromeTabRows(pid_t pid) {
                 if (!windowID.length || !tabID.length) continue;
                 [rows addObject:@{@"windowIndex":@(windowIndex),@"windowID":windowID,
                     @"tabIndex":@(index),@"tabID":tabID,@"activeIndex":@(activeIndex),
+                    @"minimized":@(minimized),
                     @"bounds":[NSValue valueWithRect:bounds],@"windowTitle":windowTitle,
                     @"title":chromeTabRecordTitle(record),@"URL":record[@"URL"] ?: @""}];
             }
